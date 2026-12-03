@@ -23,6 +23,12 @@
    - Tạo script `scripts/generate_phase2_slides.py` và xuất bản tệp PowerPoint 20 slide [`docs/reports/SLIDE_BAO_CAO_GIAI_DOAN_2.pptx`](../../reports/SLIDE_BAO_CAO_GIAI_DOAN_2.pptx).
    - Khởi tạo Đề cương Bài báo Khoa học [`docs/reports/PAPER_MANUSCRIPT_OUTLINE.md`](../../reports/PAPER_MANUSCRIPT_OUTLINE.md) và Kế hoạch Demo 4 Cổng 18/12 [`docs/planning/KE_HOACH_DEMO_SPRINT_3_1_18_12.md`](../../planning/KE_HOACH_DEMO_SPRINT_3_1_18_12.md).
 
+4. **Triển khai Production Frontend (Vercel) + Backend Linux (`systemd` + `instabox-port`):**
+   - Deploy thành công Frontend Next.js lên Vercel (`Root Directory: frontend`) tại `https://decentralized-carbon-trading.vercel.app`.
+   - Cấu hình `carbonchain-engine.service` chạy 24/7 trên máy chủ Linux (`uvicorn` cổng 8000) và mở cổng HTTPS/WSS tại `https://8000-agrbg2me6behypqf2c7rohbvee.instabox.tech`.
+   - Nối thành công Vercel proxy (`/matching/api/v1/*`) và WebSocket (`wss://.../ws/orderbook/101`), kiểm tra live trả về `200 OK`.
+   - Ghi nhận tài liệu vận hành chuẩn tại [`docs/integration/PRODUCTION_DEPLOYMENT.md`](../../integration/PRODUCTION_DEPLOYMENT.md) và thiết lập GitHub Branch Ruleset bảo vệ nhánh `main` (yêu cầu PR + pass đủ 4 job CI).
+
 ---
 
 ## 2. CHI TIẾT TỆP TẠO MỚI VÀ CHỈNH SỬA
@@ -34,6 +40,7 @@
 - `docs/reports/SLIDE_BAO_CAO_GIAI_DOAN_2.pptx`: Bài trình chiếu PowerPoint 20 slide kèm speaker notes và ảnh wireframes.
 - `docs/reports/PAPER_MANUSCRIPT_OUTLINE.md`: Đề cương bài báo khoa học chuẩn IMRaD + danh mục BibTeX.
 - `docs/planning/KE_HOACH_DEMO_SPRINT_3_1_18_12.md`: Kịch bản nghiệm thu Demo 4 Cổng trên Polygon Amoy ngày 18/12/2026.
+- `docs/integration/PRODUCTION_DEPLOYMENT.md`: Hướng dẫn triển khai, biến môi trường và sổ tay vận hành Production (Vercel + Linux).
 
 ### 2.2 Tệp chỉnh sửa
 - `system_agents/mrv_agent/mrv_agent.py`: Sinh metadata đạt chuẩn `METADATA_SCHEMA.json`, tính `content_hash` SHA-256 và hỗ trợ ghim Pinata IPFS (`PINATA_JWT`).

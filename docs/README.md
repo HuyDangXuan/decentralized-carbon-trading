@@ -45,6 +45,7 @@ docs/
 
 ### 3. Tích hợp Hệ thống & Hướng dẫn Vận hành (`docs/integration/`)
 * Hướng dẫn liên thông giữa các phân hệ, mẫu tích hợp và địa chỉ triển khai:
+  * [`PRODUCTION_DEPLOYMENT.md`](integration/PRODUCTION_DEPLOYMENT.md): Thông số triển khai Production (Vercel Frontend + Linux Matching Engine + Runbook vận hành).
   * [`DEPLOYED_ADDRESSES.md`](integration/DEPLOYED_ADDRESSES.md): Danh bạ địa chỉ Smart Contracts chính thức trên mạng Polygon Amoy Testnet.
   * [`FRONTEND_INTEGRATION.md`](integration/FRONTEND_INTEGRATION.md): Hướng dẫn kết nối Frontend Next.js với Web3 Wagmi và Matching Engine.
   * [`FRONTEND_API_SAMPLES.md`](integration/FRONTEND_API_SAMPLES.md): Tập mẫu JSON request/response và WebSocket payload phục vụ Frontend.
