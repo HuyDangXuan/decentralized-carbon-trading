@@ -55,6 +55,7 @@ docs/
 ### 4. Kế hoạch & Quản trị Sprint (`docs/planning/`)
 * Lộ trình phát triển, phân công công việc chi tiết và kịch bản diễn tập:
   * [`GIAI_DOAN_3_ROADMAP_VA_KE_HOACH_SPRINT.md`](planning/GIAI_DOAN_3_ROADMAP_VA_KE_HOACH_SPRINT.md): Lộ trình tổng thể Giai đoạn 3 (12/2026 – 04/2027) và kế hoạch liên thông Sprint 3.1 (04/12 – 18/12/2026).
+  * [`KE_HOACH_DEMO_SPRINT_3_1_18_12.md`](planning/KE_HOACH_DEMO_SPRINT_3_1_18_12.md): Kịch bản nghiệm thu Demo Live 4 Cổng trên Polygon Amoy ngày 18/12/2026.
   * [`PHASE1_ROADMAP.md`](planning/PHASE1_ROADMAP.md): Lộ trình tổng thể Giai đoạn 1 và mục tiêu giai đoạn.
   * [`KE_HOACH_PHAN_CONG_NHIEM_VU_CHI_TIET_SPRINT_TICH_HOP.md`](planning/KE_HOACH_PHAN_CONG_NHIEM_VU_CHI_TIET_SPRINT_TICH_HOP.md): Kế hoạch phân công nhiệm vụ Sprint Tích hợp Hệ thống (12/11 – 20/11/2026).
   * [`KE_HOACH_DEMO_NOI_BO_18_11.md`](planning/KE_HOACH_DEMO_NOI_BO_18_11.md): Kịch bản chi tiết 5 bước tổ chức phiên Demo liên thông nội bộ ngày 18/11/2026.
@@ -64,6 +65,8 @@ docs/
 * Các sản phẩm phục vụ báo cáo với Giảng viên hướng dẫn và Hội đồng nghiệm thu:
   * [`BAO_CAO_TONG_QUAN_GIAI_DOAN_1.md`](reports/BAO_CAO_TONG_QUAN_GIAI_DOAN_1.md): Báo cáo tổng kết toàn diện kết quả nghiên cứu Giai đoạn 1.
   * [`SLIDE_BAO_CAO_GIAI_DOAN_2_OUTLINE.md`](reports/SLIDE_BAO_CAO_GIAI_DOAN_2_OUTLINE.md): Đề cương chi tiết 20 Slide thuyết trình báo cáo tiến độ Giai đoạn 2.
+  * `SLIDE_BAO_CAO_GIAI_DOAN_2.pptx`: Bài trình chiếu PowerPoint 20 slide hoàn chỉnh phục vụ báo cáo tiến độ Giai đoạn 2.
+  * [`PAPER_MANUSCRIPT_OUTLINE.md`](reports/PAPER_MANUSCRIPT_OUTLINE.md): Đề cương bài báo khoa học chuẩn IMRaD kèm danh mục BibTeX.
   * `BAO_CAO_PHAN_TICH_LICH_SU_GIT_VA_VAN_DE_MATCHING_ENGINE.docx`: Tài liệu phân tích chuyên sâu giải quyết xung đột mã nguồn.
 
 ### 6. Trao đổi Kỹ thuật & Lưu vết Nghiên cứu (`docs/discussions/`)

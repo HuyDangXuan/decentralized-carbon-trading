@@ -17,7 +17,7 @@
 | **Nguyễn Hoàng Đức** | Smart Contract v2.1 (`cancelOrder` auth, `sessionId` `tradeHash`, event lỗi), Gas & ABI | [`2026-12-03/TASK_DUC_SMART_CONTRACT.md`](2026-12-03/TASK_DUC_SMART_CONTRACT.md) | **09/12** | 🟡 **ĐANG TRIỂN KHAI (0/4)** |
 | **Nguyễn Bảo Phi** | SQLite Persistence, Auto Scheduler, Oracle API, Submitter v2.1, Stress Test & Exp C | [`2026-12-03/TASK_PHI_AUCTION_ENGINE.md`](2026-12-03/TASK_PHI_AUCTION_ENGINE.md) | **15/12** | 🟡 **ĐANG TRIỂN KHAI (0/4)** |
 | **Ngô Văn Thắng** | Full ABI Sync, Approve UX, 4 Cổng DApp (Dev/IPFS, VVB, Trade, ESG Retire + QR) | [`2026-12-03/TASK_THANG_FRONTEND_WEB3.md`](2026-12-03/TASK_THANG_FRONTEND_WEB3.md) | **15/12** | 🟡 **ĐANG TRIỂN KHAI (0/5)** |
-| **Đặng Xuân Huy** | Slide GĐ2 `.pptx`, GitHub Actions CI, Hợp nhất Agents, E2E 6 bước, Demo & Paper Draft | [`2026-12-03/TASK_HUY_LEAD_COORDINATION.md`](2026-12-03/TASK_HUY_LEAD_COORDINATION.md) | **18/12** | 🟡 **ĐANG TRIỂN KHAI (0/5)** |
+| **Đặng Xuân Huy** | Slide GĐ2 `.pptx`, GitHub Actions CI, Hợp nhất Agents, E2E 6 bước, Demo & Paper Draft | [`2026-12-03/TASK_HUY_LEAD_COORDINATION.md`](2026-12-03/TASK_HUY_LEAD_COORDINATION.md) | **18/12** | 🔵 **ĐANG TRIỂN KHAI (3/5)** |
 
 👉 **Xem bảng Kanban 18 tasks chi tiết của Sprint 3.1 tại:** [`2026-12-03/README.md`](2026-12-03/README.md)
 

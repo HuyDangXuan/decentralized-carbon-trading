@@ -23,6 +23,7 @@
 
 | Ngày ghi nhận | Tiêu đề tóm tắt nội dung | Thành viên thực hiện | Liên kết chi tiết |
 | :---: | :--- | :---: | :---: |
+| **03/12/2026** | **Khởi động Giai đoạn 3 (Sprint 3.1): Ban hành lộ trình & 18 tasks, thiết lập GitHub Actions CI, chuẩn hóa 3 tác tử MRV/Oracle/Retirement, xuất Slide GĐ2 `.pptx` & khung Bài báo Khoa học.** | Đặng Xuân Huy | [Xem chi tiết](2026-12-03/README.md) |
 | **17/11/2026** | **Tổng kết kỹ thuật Sprint tích hợp (12/11 – 17/11/2026): Deploy Polygon Amoy, Benchmark Gas thực tế (>52% savings), Bot Submitter chạy thành công giao dịch thật trên Amoy, Faucet Modal và Bộ Mockup Figma 4 phân hệ hoàn thiện.** | Đặng Xuân Huy | [Xem chi tiết](2026-11-17/README.md) |
 | **11/11/2026** | **Hợp nhất toàn diện 3 phân hệ (Smart Contract v2, Matching Engine v2, Frontend Web3) vào main; giải quyết triệt để xung đột Git và kiểm thử tích hợp chéo thành công.** | Đặng Xuân Huy | [Xem chi tiết](2026-11-11/README.md) |
 | **10/11/2026** | **Khóa 4 thông số kiến trúc (ADR-001), ban hành hồ sơ SRS IEEE 830 hoàn chỉnh, đồng bộ kiến trúc v2.0 và hiệu chỉnh đề cương học thuật Nhiệm vụ 3.** | Đặng Xuân Huy | [Xem chi tiết](2026-11-10/README.md) |

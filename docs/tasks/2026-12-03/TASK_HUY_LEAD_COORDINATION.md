@@ -18,9 +18,9 @@ Với vai trò Lead Architect & PM, Huy chịu trách nhiệm **giữ nhịp tí
 
 ### DANH SÁCH NHIỆM VỤ CHI TIẾT
 
-#### 🔲 Task H3.1: Đóng gói Hồ sơ Giai đoạn 2 còn thiếu (Slide `.pptx`, Biên bản Demo & Nhật ký)
+#### ✅ Task H3.1: Đóng gói Hồ sơ Giai đoạn 2 còn thiếu (Slide `.pptx`, Biên bản Demo & Nhật ký)
 * **Hạn chót:** **06/12/2026**
-* **Trạng thái:** `- [ ] Chưa bắt đầu`
+* **Trạng thái:** `- [x] Hoàn thành (03/12/2026 — Xuất 20 slide PowerPoint qua scripts/generate_phase2_slides.py và ghi nhật ký docs/progress/2026-12-03/README.md)`
 * **Tệp tạo mới:**
   * `docs/reports/SLIDE_BAO_CAO_GIAI_DOAN_2.pptx` *(Tạo từ `SLIDE_BAO_CAO_GIAI_DOAN_2_OUTLINE.md`, có thể dùng `python-pptx` hoặc xuất PowerPoint chuẩn học thuật)*
   * `docs/progress/2026-12-03/README.md` (cập nhật vào `docs/progress/README.md`)
@@ -33,9 +33,9 @@ Với vai trò Lead Architect & PM, Huy chịu trách nhiệm **giữ nhịp tí
 
 ---
 
-#### 🔲 Task H3.2: Thiết lập GitHub Actions CI Pipeline Tự động
+#### ✅ Task H3.2: Thiết lập GitHub Actions CI Pipeline Tự động
 * **Hạn chót:** **06/12/2026**
-* **Trạng thái:** `- [ ] Chưa bắt đầu`
+* **Trạng thái:** `- [x] Hoàn thành (03/12/2026 — Tạo .github/workflows/ci.yml chạy 4 jobs song song)`
 * **Tệp tạo mới:** `.github/workflows/ci.yml`
 * **Chi tiết công việc:**
   1. Tạo workflow CI chạy tự động trên mỗi sự kiện `push` lên `main` và `pull_request` nhắm vào `main`, gồm 4 job song song:
@@ -50,9 +50,9 @@ Với vai trò Lead Architect & PM, Huy chịu trách nhiệm **giữ nhịp tí
 
 ---
 
-#### 🔲 Task H3.3: Chuẩn hóa & Đấu nối `mrv_agent`, `oracle_agent`, `retirement_agent` vào Kiến trúc Chung
+#### ✅ Task H3.3: Chuẩn hóa & Đấu nối `mrv_agent`, `oracle_agent`, `retirement_agent` vào Kiến trúc Chung
 * **Hạn chót:** **11/12/2026**
-* **Trạng thái:** `- [ ] Chưa bắt đầu`
+* **Trạng thái:** `- [x] Hoàn thành (03/12/2026 — Chuẩn hóa 3 agents theo METADATA_SCHEMA.json, micro-USDC & CarbonCreditsRetired; 14/14 tests trong tests/ PASS)`
 * **Tệp chỉnh sửa / tạo mới:**
   * `system_agents/mrv_agent/mrv_agent.py`
   * `system_agents/oracle_agent/oracle_agent.py`
@@ -95,7 +95,7 @@ Với vai trò Lead Architect & PM, Huy chịu trách nhiệm **giữ nhịp tí
 
 #### 🔲 Task H3.5: Điều phối Demo Nghiệm thu Sprint 3.1 (18/12) & Khởi tạo Bản thảo Bài báo Khoa học
 * **Hạn chót:** **18/12/2026**
-* **Trạng thái:** `- [ ] Chưa bắt đầu`
+* **Trạng thái:** `- [ ] Đang triển khai (03/12/2026 — Đã tạo sẵn docs/planning/KE_HOACH_DEMO_SPRINT_3_1_18_12.md và docs/reports/PAPER_MANUSCRIPT_OUTLINE.md; chờ Đ3.4/P3.4 và demo 18/12 để hoàn tất)`
 * **Tệp tạo mới:**
   * `docs/planning/KE_HOACH_DEMO_SPRINT_3_1_18_12.md` *(Kịch bản demo live 4 Cổng)*
   * `docs/progress/2026-12-18/README.md` *(Biên bản nghiệm thu Sprint 3.1)*

@@ -12,7 +12,7 @@
 | **Nguyễn Hoàng Đức** | Smart Contract v2.1, Security Fixes & Amoy Redeploy | [`TASK_DUC_SMART_CONTRACT.md`](TASK_DUC_SMART_CONTRACT.md) | **09/12/2026** | 🟡 Chưa bắt đầu (0/4) |
 | **Nguyễn Bảo Phi** | SQLite Persistence, Scheduler, Oracle, Bot v2.1 & Stress/Exp C | [`TASK_PHI_AUCTION_ENGINE.md`](TASK_PHI_AUCTION_ENGINE.md) | **15/12/2026** | 🟡 Chưa bắt đầu (0/4) |
 | **Ngô Văn Thắng** | 4 Cổng DApp (Dev, VVB, Trade, ESG Retire), ABI Sync & IPFS | [`TASK_THANG_FRONTEND_WEB3.md`](TASK_THANG_FRONTEND_WEB3.md) | **15/12/2026** | 🟡 Chưa bắt đầu (0/5) |
-| **Đặng Xuân Huy** | CI/CD, E2E 6 bước, Thống nhất Agents, Slide `.pptx` & Paper Draft | [`TASK_HUY_LEAD_COORDINATION.md`](TASK_HUY_LEAD_COORDINATION.md) | **18/12/2026** | 🟡 Chưa bắt đầu (0/5) |
+| **Đặng Xuân Huy** | CI/CD, E2E 6 bước, Thống nhất Agents, Slide `.pptx` & Paper Draft | [`TASK_HUY_LEAD_COORDINATION.md`](TASK_HUY_LEAD_COORDINATION.md) | **18/12/2026** | 🔵 Đang triển khai (3/5) |
 
 ---
 
@@ -33,11 +33,11 @@
 | **T3.3** | Xây dựng **Portal 1 & 2: Project Developer (IPFS)** & **Verifier/VVB (`mintProjectLot`)** | Thắng | T3.1 | 13/12 | [ ] Chưa làm |
 | **T3.4** | Nâng cấp **Portal 3: Trading Floor** (Soft/Hard Cancel, cảnh báo Oracle, lịch sử lệnh từ API) | Thắng | P3.2, T3.1 | 15/12 | [ ] Chưa làm |
 | **T3.5** | Viết Unit/Integration Tests cho 4 Portals & đảm bảo `typecheck`, `lint`, `test`, `build` pass 100% | Thắng | T3.2–T3.4 | 15/12 | [ ] Chưa làm |
-| **H3.1** | Hoàn thiện Slide GĐ2 `.pptx`, lưu biên bản nghiệm thu demo & nhật ký tiến độ `docs/progress/` | Huy | — | 06/12 | [ ] Chưa làm |
-| **H3.2** | Thiết lập GitHub Actions CI (`.github/workflows/ci.yml`) chạy tự động cả 4 bộ test | Huy | — | 06/12 | [ ] Chưa làm |
-| **H3.3** | Chuẩn hóa & đấu nối `mrv_agent`, `oracle_agent`, `retirement_agent` thành module dùng chung cho API | Huy | — | 11/12 | [ ] Chưa làm |
-| **H3.4** | Nâng cấp `scripts/test_e2e_integration.py` thành kịch bản 6 bước khép kín (có Retire & Batch v2.1) | Huy | Đ3.3, P3.3 | 15/12 | [ ] Chưa làm |
-| **H3.5** | Tổ chức Demo Nghiệm thu Sprint 3.1 (18/12) & Khởi tạo Bản thảo Bài báo Khoa học (`IMRaD`) | Huy | Toàn nhóm | 18/12 | [ ] Chưa làm |
+| **H3.1** | Hoàn thiện Slide GĐ2 `.pptx`, lưu biên bản nghiệm thu demo & nhật ký tiến độ `docs/progress/` | Huy | — | 06/12 | [x] Hoàn thành (03/12) |
+| **H3.2** | Thiết lập GitHub Actions CI (`.github/workflows/ci.yml`) chạy tự động cả 4 bộ test | Huy | — | 06/12 | [x] Hoàn thành (03/12) |
+| **H3.3** | Chuẩn hóa & đấu nối `mrv_agent`, `oracle_agent`, `retirement_agent` thành module dùng chung cho API | Huy | — | 11/12 | [x] Hoàn thành (03/12) |
+| **H3.4** | Nâng cấp `scripts/test_e2e_integration.py` thành kịch bản 6 bước khép kín (có Retire & Batch v2.1) | Huy | Đ3.3, P3.3 | 15/12 | [ ] Chờ Đ3.3 & P3.3 |
+| **H3.5** | Tổ chức Demo Nghiệm thu Sprint 3.1 (18/12) & Khởi tạo Bản thảo Bài báo Khoa học (`IMRaD`) | Huy | Toàn nhóm | 18/12 | [ ] Đã dựng khung (03/12) |
 
 ---
 *Cập nhật lần cuối: 03/12/2026 bởi Đặng Xuân Huy (Lead Architect).*
