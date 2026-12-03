@@ -1,26 +1,40 @@
-# 📋 BẢNG ĐIỀU KHIỂN GIAO VIỆC & KANBAN DASHBOARD (SPRINT 12/11 – 20/11/2026)
+# 📋 BẢNG ĐIỀU KHIỂN GIAO VIỆC & KANBAN DASHBOARD
 ## HỆ THỐNG GIAO VIỆC NỘI BỘ TRÊN REPOSITORY (IN-REPO TASK MANAGEMENT)
 
 > **Cơ chế vận hành:** Thư mục này là trung tâm giao việc, theo dõi tiến độ và tiếp nhận kết quả bàn giao của từng thành viên trong nhóm nghiên cứu đề tài **"Hệ thống giao dịch tín chỉ carbon minh bạch và hiệu quả trên nền tảng Blockchain"** (Trường ĐH Điện Lực - EPU).  
 > **Chủ nhiệm đề tài:** Đặng Xuân Huy (Lead Architect & Coordinator)  
-> **Giảng viên hướng dẫn:** TS. Nguyễn Thị Hồng Khánh
+> **Giảng viên hướng dẫn:** TS. Nguyễn Thị Hồng Khánh  
+> **Đợt hiện hành:** **Sprint 3.1 – Giai đoạn 3 (04/12/2026 – 18/12/2026)** | [`Kế hoạch Giai đoạn 3`](../planning/GIAI_DOAN_3_ROADMAP_VA_KE_HOACH_SPRINT.md)
 
 ---
 
-## 🎯 DANH MỤC FILE GIAO VIỆC THEO TỪNG THÀNH VIÊN
+## 🚀 SPRINT ĐANG TRIỂN KHAI: SPRINT 3.1 (04/12 – 18/12/2026)
 
-*Mỗi thành viên chỉ cần mở đúng tệp mang tên mình dưới đây để theo dõi đầu việc, lệnh kỹ thuật, tiêu chí nghiệm thu và tự tích dấu `[x]` khi hoàn thành:*
+*Mỗi thành viên mở đúng tệp giao việc cá nhân trong gói [`docs/tasks/2026-12-03/`](2026-12-03/README.md) để thực hiện theo mốc thời gian và tiêu chí nghiệm thu chi tiết:*
 
-| Thành viên | Phân hệ chuyên trách | Tệp giao việc cá nhân | Trạng thái hiện tại |
+| Thành viên | Phân hệ chuyên trách (Sprint 3.1) | Tệp giao việc cá nhân | Hạn chót | Trạng thái hiện tại |
+| :--- | :--- | :---: | :---: | :---: |
+| **Nguyễn Hoàng Đức** | Smart Contract v2.1 (`cancelOrder` auth, `sessionId` `tradeHash`, event lỗi), Gas & ABI | [`2026-12-03/TASK_DUC_SMART_CONTRACT.md`](2026-12-03/TASK_DUC_SMART_CONTRACT.md) | **09/12** | 🟡 **ĐANG TRIỂN KHAI (0/4)** |
+| **Nguyễn Bảo Phi** | SQLite Persistence, Auto Scheduler, Oracle API, Submitter v2.1, Stress Test & Exp C | [`2026-12-03/TASK_PHI_AUCTION_ENGINE.md`](2026-12-03/TASK_PHI_AUCTION_ENGINE.md) | **15/12** | 🟡 **ĐANG TRIỂN KHAI (0/4)** |
+| **Ngô Văn Thắng** | Full ABI Sync, Approve UX, 4 Cổng DApp (Dev/IPFS, VVB, Trade, ESG Retire + QR) | [`2026-12-03/TASK_THANG_FRONTEND_WEB3.md`](2026-12-03/TASK_THANG_FRONTEND_WEB3.md) | **15/12** | 🟡 **ĐANG TRIỂN KHAI (0/5)** |
+| **Đặng Xuân Huy** | Slide GĐ2 `.pptx`, GitHub Actions CI, Hợp nhất Agents, E2E 6 bước, Demo & Paper Draft | [`2026-12-03/TASK_HUY_LEAD_COORDINATION.md`](2026-12-03/TASK_HUY_LEAD_COORDINATION.md) | **18/12** | 🟡 **ĐANG TRIỂN KHAI (0/5)** |
+
+👉 **Xem bảng Kanban 18 tasks chi tiết của Sprint 3.1 tại:** [`2026-12-03/README.md`](2026-12-03/README.md)
+
+---
+
+## 🗄️ SPRINT ĐÃ NGHIỆM THU: SPRINT GIAI ĐOẠN 2 (12/11 – 20/11/2026)
+
+*Toàn bộ 16/16 tasks đã hoàn thành & đóng gói tại [`docs/tasks/2026-11-12/`](2026-11-12/).*
+
+| Thành viên | Phân hệ chuyên trách | Tệp giao việc đã lưu trữ | Trạng thái |
 | :--- | :--- | :---: | :---: |
 | **Nguyễn Hoàng Đức** | Smart Contract & On-chain Settlement (Polygon Amoy) | [`2026-11-12/TASK_DUC_SMART_CONTRACT.md`](2026-11-12/TASK_DUC_SMART_CONTRACT.md) | 🟢 **HOÀN THÀNH 100% (Đ.1 – Đ.4)** |
 | **Nguyễn Bảo Phi** | Matching Engine, FastAPI Service & Game Theory | [`2026-11-12/TASK_PHI_AUCTION_ENGINE.md`](2026-11-12/TASK_PHI_AUCTION_ENGINE.md) | 🟢 **HOÀN THÀNH 100% (P.1 – P.4)** |
 | **Ngô Văn Thắng** | Web3 Frontend DApp, Metadata Schema & UI/UX Figma | [`2026-11-12/TASK_THANG_FRONTEND_WEB3.md`](2026-11-12/TASK_THANG_FRONTEND_WEB3.md) | 🟢 **HOÀN THÀNH 100% (T.1 – T.4)** |
 | **Đặng Xuân Huy** | Lead Architect, Kiểm thử E2E, Slide & Báo cáo GVHD | [`2026-11-12/TASK_HUY_LEAD_COORDINATION.md`](2026-11-12/TASK_HUY_LEAD_COORDINATION.md) | 🟢 **HOÀN THÀNH 100% (H.1 – H.4)** |
 
----
-
-## 📊 BẢNG KANBAN TỔNG THỂ TIẾN ĐỘ SPRINT (12/11 – 20/11/2026)
+### 📊 Bảng Tổng kết Sprint Giai đoạn 2 (Đã lưu trữ)
 > **TỔNG KẾT SPRINT:** 🟢 **ĐÃ NGHIỆM THU HOÀN THÀNH 100% (16/16 TASKS)**. Toàn bộ các hạng mục đã đóng gói và lưu vết tại gói giao việc [`docs/tasks/2026-11-12/`](2026-11-12/).
 
 | Mã Task | Hạng mục công việc chi tiết | Phụ trách | Hạn chót | Trạng thái | Sản phẩm bàn giao |

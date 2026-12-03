@@ -54,6 +54,7 @@ docs/
 
 ### 4. Kế hoạch & Quản trị Sprint (`docs/planning/`)
 * Lộ trình phát triển, phân công công việc chi tiết và kịch bản diễn tập:
+  * [`GIAI_DOAN_3_ROADMAP_VA_KE_HOACH_SPRINT.md`](planning/GIAI_DOAN_3_ROADMAP_VA_KE_HOACH_SPRINT.md): Lộ trình tổng thể Giai đoạn 3 (12/2026 – 04/2027) và kế hoạch liên thông Sprint 3.1 (04/12 – 18/12/2026).
   * [`PHASE1_ROADMAP.md`](planning/PHASE1_ROADMAP.md): Lộ trình tổng thể Giai đoạn 1 và mục tiêu giai đoạn.
   * [`KE_HOACH_PHAN_CONG_NHIEM_VU_CHI_TIET_SPRINT_TICH_HOP.md`](planning/KE_HOACH_PHAN_CONG_NHIEM_VU_CHI_TIET_SPRINT_TICH_HOP.md): Kế hoạch phân công nhiệm vụ Sprint Tích hợp Hệ thống (12/11 – 20/11/2026).
   * [`KE_HOACH_DEMO_NOI_BO_18_11.md`](planning/KE_HOACH_DEMO_NOI_BO_18_11.md): Kịch bản chi tiết 5 bước tổ chức phiên Demo liên thông nội bộ ngày 18/11/2026.
@@ -74,7 +75,8 @@ docs/
 ### 7. Quản lý Giao việc Cá nhân (`docs/tasks/`)
 * Quản trị nhiệm vụ cụ thể của từng thành viên theo từng đợt Sprint:
   * [`tasks/README.md`](tasks/README.md): Bảng điều khiển Kanban tổng thể của nhóm.
-  * [`tasks/2026-11-12/`](tasks/2026-11-12/): Gói giao việc Sprint tích hợp Amoy (giao ngày 12/11/2026) — **Đã nghiệm thu 100%**.
+  * [`tasks/2026-12-03/`](tasks/2026-12-03/README.md): Gói giao việc **Sprint 3.1 – Giai đoạn 3** (giao ngày 03/12/2026, hạn 18/12/2026) — **Đang triển khai**.
+  * [`tasks/2026-11-12/`](tasks/2026-11-12/README.md): Gói giao việc Sprint tích hợp Amoy (giao ngày 12/11/2026) — **Đã nghiệm thu 100%**.
 
 ### 8. Nhật ký Tiến độ Hàng ngày (`docs/progress/`)
 * Lưu vết thay đổi mã nguồn, kết quả test và nhật ký làm việc từng ngày theo chuẩn Lead Architect:
