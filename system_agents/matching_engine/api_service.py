@@ -16,7 +16,10 @@ Endpoint (tiền tố `/api/v1`):
 Chạy thử:  uvicorn api_service:app --reload   (Swagger UI ở /docs)
 
 Giới hạn của bản mock (chưa có trong spec hoặc chưa nối blockchain):
-- Sổ lệnh nằm trong bộ nhớ; chưa có đồng hồ phiên 5/15 phút, phiên chạy khi gọi POST /sessions/run.
+- Mặc định sổ lệnh nằm trong bộ nhớ. Đặt ENGINE_DB_PATH để lưu SQLite (persistence.py) và khôi phục khi restart;
+  AUTO_SCHEDULER_ENABLED=true để tự đóng phiên mỗi SESSION_CYCLE_SECONDS (cutoff 90% chu kỳ).
+  POST /sessions/run vẫn dùng được để kích hoạt thủ công.
+- GET /orders?trader=&tokenId= trả mọi lệnh của ví; /sessions/{id}/matches có settlement_status/tx_hash/failure_reason.
 - Chữ ký `CancelRequest` (định dạng và domain) CHƯA được nhóm chốt; dùng cùng domain với `Order`.
 - Chưa kiểm dải giá Oracle (mã 422), số dư/allowance, nonce và trạng thái hủy on-chain.
 - `verifyingContract` lấy từ biến môi trường AUCTION_CONTRACT_ADDRESS (mặc định địa chỉ 0).
@@ -25,11 +28,14 @@ Giới hạn của bản mock (chưa có trong spec hoặc chưa nối blockchai
 - POST /sessions/run mở công khai trừ khi truyền `admin_key` cho `create_app` (header X-API-Key).
 """
 
+import asyncio
+import contextlib
 import hmac
+import logging
 import os
 import re
 import time
-from typing import Any, Callable, Dict, Literal, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Literal, Optional, Set, Tuple
 
 from eth_account import Account
 from eth_account.messages import encode_typed_data
@@ -40,8 +46,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, model_validator
 
 from auction_agent import ACTIVE_STATUSES, DoubleAuctionAgent, OrderStatus
-from order_book import Order, OrderType
+from order_book import MatchResult, Order, OrderType
+from persistence import EngineStore
 from settlement_submitter import SettlementError, compute_trade_hash, is_low_s, trade_payload
+
+log = logging.getLogger("matching_engine")
+DEFAULT_CYCLE_SECONDS = 300  # ADR-001 demo: 5 phút; production 900
 
 UINT128_MAX = 2**128 - 1
 UINT256_MAX = 2**256 - 1
@@ -182,7 +192,17 @@ def create_app(
     contract_address: Optional[str] = None,
     admin_key: Optional[str] = None,
     now_fn: Callable[[], float] = time.time,
+    db_path: Optional[str] = None,
+    auto_scheduler: bool = False,
+    cycle_seconds: int = DEFAULT_CYCLE_SECONDS,
+    scheduler_poll_seconds: float = 1.0,
 ) -> FastAPI:
+    """
+    db_path: None = chỉ trong bộ nhớ (như cũ); đường dẫn file = lưu SQLite (WAL) và khôi phục khi khởi động.
+    auto_scheduler: bật task nền tự đóng phiên tại mốc cutoff (90% chu kỳ) của mỗi chu kỳ `cycle_seconds`.
+    """
+    if cycle_seconds < 10:
+        raise ValueError(f"cycle_seconds must be >= 10, got {cycle_seconds}")
     agent = agent or DoubleAuctionAgent(now_fn=now_fn)
     domain = {
         "name": DOMAIN_NAME,
@@ -193,13 +213,70 @@ def create_app(
     }
     used_cancel_nonces: Set[Tuple[str, int]] = set()
     confirmed_hashes: Set[str] = set()
+    store: Optional[EngineStore] = None
+    if db_path is not None:
+        store = EngineStore(db_path)
+        restored_nonces, restored_hashes = store.restore(agent)
+        used_cancel_nonces |= restored_nonces
+        confirmed_hashes |= restored_hashes
+    call_end = int(cycle_seconds * 0.9)   # 270/300: hết Call Phase, khóa sổ và khớp
+    match_end = int(cycle_seconds * 0.95)  # 285/300
+    sched: Dict[str, Any] = {"last_cycle": store.get_meta("last_auto_cycle") if store else None, "task": None}
     manager = _ConnectionManager()
 
     def _require_admin(x_api_key: Optional[str]) -> None:
         if admin_key is not None and not hmac.compare_digest((x_api_key or "").encode(), admin_key.encode()):
             raise HTTPException(401, "missing or wrong X-API-Key")
 
-    app = FastAPI(title="CarbonChain Matching Engine API (mock)", version="0.1.0")
+    def _trade_hash(m: MatchResult) -> Optional[str]:
+        """tradeHash theo công thức hợp đồng hiện tại; None nếu order_id không phải bytes32."""
+        try:
+            h = compute_trade_hash(bytes.fromhex(m.bid_order_id[2:]), bytes.fromhex(m.ask_order_id[2:]),
+                                   m.amount, int(m.clearing_price))
+        except ValueError:
+            return None
+        return "0x" + h.hex()
+
+    async def _scheduler_tick() -> List[int]:
+        """Đóng phiên cho chu kỳ hiện tại nếu đã qua cutoff và chưa chạy. Trả về các token đã chạy."""
+        now = int(now_fn())
+        cycle_idx, elapsed = divmod(now, cycle_seconds)
+        if elapsed < call_end or sched["last_cycle"] == cycle_idx:
+            return []
+        sched["last_cycle"] = cycle_idx
+        tokens = sorted({
+            r.order.token_id for r in agent._records.values() if r.status in ACTIVE_STATUSES
+        })
+        for token_id in tokens:
+            await _close_session(token_id, started_at=cycle_idx * cycle_seconds,
+                                 cutoff_at=cycle_idx * cycle_seconds + call_end)
+        if store:
+            store.set_meta("last_auto_cycle", cycle_idx)
+        return tokens
+
+    async def _scheduler_loop() -> None:
+        while True:
+            try:
+                await _scheduler_tick()
+            except Exception:  # một lỗi phiên không được giết scheduler
+                log.exception("auto scheduler tick failed")
+            await asyncio.sleep(scheduler_poll_seconds)
+
+    @contextlib.asynccontextmanager
+    async def _lifespan(_app: FastAPI):
+        if auto_scheduler:
+            sched["task"] = asyncio.create_task(_scheduler_loop())
+        try:
+            yield
+        finally:
+            if sched["task"]:
+                sched["task"].cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await sched["task"]
+
+    app = FastAPI(title="CarbonChain Matching Engine API (mock)", version="0.1.0", lifespan=_lifespan)
+    app.state.store = store
+    app.state.scheduler_tick = _scheduler_tick
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],
@@ -298,7 +375,9 @@ def create_app(
             deadline=p.deadline,
             nonce=p.nonce,
         )
-        agent.submit_order(order)
+        record = agent.submit_order(order)
+        if store:
+            store.save_orders([record], {order_id: {**p.model_dump(), "time_in_force": req.time_in_force}})
         await _push_book(p.tokenId)
         return {"orderId": order_id, "status": OrderStatus.NEW.value}
 
@@ -328,6 +407,9 @@ def create_app(
 
         used_cancel_nonces.add((trader, req.cancel_nonce))
         agent.cancel_order(order_id)
+        if store:
+            store.save_orders([record])
+            store.set_meta("used_cancel_nonces", sorted([t, n] for t, n in used_cancel_nonces))
         await _push_book(record.order.token_id)
         return {
             "orderId": order_id,
@@ -335,6 +417,21 @@ def create_app(
             # Hủy ngoài chuỗi chỉ rút lệnh khỏi engine; chữ ký gốc vẫn dùng được on-chain đến hạn này.
             "onchain_valid_until": record.order.deadline,
         }
+
+    @app.get("/api/v1/orders")
+    async def list_orders(trader: Optional[str] = None, tokenId: Optional[int] = None) -> dict:
+        """Mọi lệnh (mọi trạng thái) của một ví, để frontend không mất lịch sử khi F5."""
+        if trader is None:
+            raise HTTPException(400, "trader query parameter is required")
+        if not ADDRESS_RE.match(trader):
+            raise HTTPException(400, "trader must be an address (0x + 40 hex characters)")
+        t = trader.lower()
+        records = sorted(
+            (r for r in agent._records.values()
+             if r.order.trader_id == t and (tokenId is None or r.order.token_id == tokenId)),
+            key=lambda r: r.seq,
+        )
+        return {"trader": t, "orders": [_order_view(r.order.order_id) for r in records]}
 
     @app.get("/api/v1/orders/{order_id}")
     async def get_order(order_id: str) -> dict:
@@ -350,7 +447,17 @@ def create_app(
     @app.post("/api/v1/sessions/run")
     async def run_session(req: RunSessionRequest, x_api_key: Optional[str] = Header(default=None)) -> dict:
         _require_admin(x_api_key)
-        matches = agent.run_periodic_double_auction(req.tokenId)
+        now = int(now_fn())
+        return await _close_session(req.tokenId, started_at=None, cutoff_at=now)
+
+    async def _close_session(token_id: int, started_at: Optional[float], cutoff_at: Optional[float]) -> dict:
+        matches = agent.run_periodic_double_auction(token_id)
+        if store:
+            store.save_session(
+                agent, agent.session_id, token_id, matches, [_trade_hash(m) for m in matches],
+                [r for r in agent._records.values() if r.order.token_id == token_id],
+                started_at, cutoff_at,
+            )
         payload = [
             {
                 "bidOrderId": m.bid_order_id,
@@ -358,35 +465,39 @@ def create_app(
                 "tokenId": m.token_id,
                 "amount": m.amount,
                 "clearingPrice": m.clearing_price,
+                "tradeHash": _trade_hash(m),
+                "settlement_status": "pending",
+                "tx_hash": None,
+                "failure_reason": None,
             }
             for m in matches
         ]
         # `match.executed` mang trạng thái pending: engine chưa có bằng chứng settlement on-chain
         for item in payload:
             await manager.broadcast(
-                req.tokenId,
+                token_id,
                 {"event": "match.executed", "sessionId": agent.session_id, "status": "pending", "data": item},
             )
-        await _push_book(req.tokenId)
+        await _push_book(token_id)
         return {"session_id": agent.session_id, "matches": payload}
 
     @app.get("/api/v1/sessions/current")
     async def current_session(token_id: Optional[str] = None) -> dict:
         now = int(now_fn())
-        cycle = 300  # 5 phút chu kỳ theo ADR-001 demo
+        cycle = cycle_seconds
         elapsed = now % cycle
-        if elapsed < 270:
+        if elapsed < call_end:
             phase = "CALL"
-            cutoff_at = now + (270 - elapsed)
-            phase_ends_at = now + (270 - elapsed)
-        elif elapsed < 285:
+            cutoff_at = now + (call_end - elapsed)
+            phase_ends_at = cutoff_at
+        elif elapsed < match_end:
             phase = "MATCH"
-            cutoff_at = now - (elapsed - 270)
-            phase_ends_at = now + (285 - elapsed)
+            cutoff_at = now - (elapsed - call_end)
+            phase_ends_at = now + (match_end - elapsed)
         else:
             phase = "SETTLE"
-            cutoff_at = now - (elapsed - 270)
-            phase_ends_at = now + (300 - elapsed)
+            cutoff_at = now - (elapsed - call_end)
+            phase_ends_at = now + (cycle - elapsed)
 
         return {
             "session_id": str(agent.session_id + 1),
@@ -394,8 +505,9 @@ def create_app(
             "next_session_id": agent.session_id + 1,
             "last_session_id": agent.session_id,
             "phase": phase,
-            "duration_seconds": 300,
-            "durationSeconds": 300,
+            "auto_scheduler": auto_scheduler,
+            "duration_seconds": cycle,
+            "durationSeconds": cycle,
             "cutoff_at": cutoff_at,
             "cutoffAt": cutoff_at,
             "phase_ends_at": phase_ends_at,
@@ -407,19 +519,27 @@ def create_app(
     async def session_matches(session_id: int) -> dict:
         if session_id not in agent.matches:
             raise HTTPException(404, "session not found")
-        return {
-            "session_id": session_id,
-            "matches": [
-                {
-                    "bidOrderId": m.bid_order_id,
-                    "askOrderId": m.ask_order_id,
-                    "tokenId": m.token_id,
-                    "amount": m.amount,
-                    "clearingPrice": m.clearing_price,
-                }
-                for m in agent.matches[session_id]
-            ],
-        }
+        rows = store.match_rows(session_id) if store else []
+        out = []
+        for i, m in enumerate(agent.matches[session_id]):
+            h = _trade_hash(m)
+            row = rows[i] if i < len(rows) else None
+            if row is not None:
+                status, tx_hash, reason = row["settlement_status"], row["tx_hash"], row["failure_reason"]
+            else:
+                status, tx_hash, reason = ("SETTLED" if h in confirmed_hashes else "PENDING"), None, None
+            out.append({
+                "bidOrderId": m.bid_order_id,
+                "askOrderId": m.ask_order_id,
+                "tokenId": m.token_id,
+                "amount": m.amount,
+                "clearingPrice": m.clearing_price,
+                "tradeHash": h,
+                "settlement_status": status.lower(),
+                "tx_hash": tx_hash,
+                "failure_reason": reason,
+            })
+        return {"session_id": session_id, "matches": out}
 
     @app.get("/api/v1/sessions/{session_id}/trades")
     async def session_trades(session_id: int, x_api_key: Optional[str] = Header(default=None)) -> dict:
@@ -440,12 +560,10 @@ def create_app(
         known: Dict[str, Tuple[str, str, int]] = {}
         for session_matches in agent.matches.values():
             for m in session_matches:
-                try:
-                    h = compute_trade_hash(bytes.fromhex(m.bid_order_id[2:]), bytes.fromhex(m.ask_order_id[2:]),
-                                           m.amount, int(m.clearing_price))
-                except ValueError:
+                h = _trade_hash(m)
+                if h is None:
                     continue  # lệnh nạp trực tiếp qua agent, không phải bytes32 của hợp đồng
-                known["0x" + h.hex()] = (m.bid_order_id, m.ask_order_id, m.amount)
+                known[h] = (m.bid_order_id, m.ask_order_id, m.amount)
         return known
 
     @app.post("/api/v1/settlements/confirm")
@@ -480,6 +598,10 @@ def create_app(
             agent.confirm_settlement(bid_id, amount)
             agent.confirm_settlement(ask_id, amount)
             confirmed_hashes.add(trade_hash)
+        if store and planned:
+            store.save_orders([agent.get_order(o) for o in extra])
+            store.mark_settled([p[0] for p in planned])
+            store.set_meta("confirmed_hashes", sorted(confirmed_hashes))
         for token_id in {agent.get_order(o).order.token_id for o in extra}:
             await _push_book(token_id)
         return {"accepted": len(planned), "duplicated": duplicated}
@@ -501,4 +623,18 @@ def create_app(
 
 # Đặt MATCHING_API_KEY để bảo vệ /sessions/run, /sessions/{id}/trades và /settlements/confirm (header X-API-Key).
 # Không đặt biến này thì các endpoint đó mở công khai (chỉ dùng khi chạy thử cục bộ).
-app = create_app(admin_key=os.environ.get("MATCHING_API_KEY") or None)
+# ENGINE_DB_PATH: file SQLite (vd data/matching_engine.db); không đặt = chỉ trong bộ nhớ.
+# AUTO_SCHEDULER_ENABLED=true bật tự đóng phiên; SESSION_CYCLE_SECONDS=300 (demo) hoặc 900 (production).
+def _app_from_env() -> FastAPI:
+    db_path = os.environ.get("ENGINE_DB_PATH") or None
+    if db_path and db_path != ":memory:":
+        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+    return create_app(
+        admin_key=os.environ.get("MATCHING_API_KEY") or None,
+        db_path=db_path,
+        auto_scheduler=os.environ.get("AUTO_SCHEDULER_ENABLED", "").strip().lower() in ("1", "true", "yes"),
+        cycle_seconds=int(os.environ.get("SESSION_CYCLE_SECONDS", DEFAULT_CYCLE_SECONDS)),
+    )
+
+
+app = _app_from_env()
