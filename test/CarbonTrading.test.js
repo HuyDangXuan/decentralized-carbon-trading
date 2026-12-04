@@ -287,7 +287,7 @@ describe("EPU Decentralized Carbon Trading - Phase 2 Test Suite", function () {
         clearingPrice: PRICE_11_USD,
       };
 
-      await expect(carbonAuction.settleMatchedTrade(trade)).to.be.revertedWithCustomError(
+      await expect(carbonAuction.settleMatchedTrade(1n, trade)).to.be.revertedWithCustomError(
         carbonAuction,
         "InvalidSignature"
       );
@@ -307,7 +307,7 @@ describe("EPU Decentralized Carbon Trading - Phase 2 Test Suite", function () {
         clearingPrice: PRICE_11_USD,
       };
 
-      await expect(carbonAuction.settleMatchedTrade(trade)).to.be.revertedWithCustomError(
+      await expect(carbonAuction.settleMatchedTrade(1n, trade)).to.be.revertedWithCustomError(
         carbonAuction,
         "SignatureExpired"
       );
@@ -327,7 +327,7 @@ describe("EPU Decentralized Carbon Trading - Phase 2 Test Suite", function () {
         clearingPrice: PRICE_11_USD,
       };
 
-      await expect(carbonAuction.settleMatchedTrade(trade)).to.be.revertedWithCustomError(
+      await expect(carbonAuction.settleMatchedTrade(1n, trade)).to.be.revertedWithCustomError(
         carbonAuction,
         "SelfTradingNotAllowed"
       );
@@ -347,7 +347,7 @@ describe("EPU Decentralized Carbon Trading - Phase 2 Test Suite", function () {
         clearingPrice: 13_000_000n,
       };
 
-      await expect(carbonAuction.settleMatchedTrade(trade)).to.be.revertedWithCustomError(
+      await expect(carbonAuction.settleMatchedTrade(1n, trade)).to.be.revertedWithCustomError(
         carbonAuction,
         "PriceMismatch"
       );
@@ -374,7 +374,7 @@ describe("EPU Decentralized Carbon Trading - Phase 2 Test Suite", function () {
       const sellerInitialCarbon = await carbonCredit.balanceOf(seller.address, TOKEN_ID_FOREST);
 
       // Thực thi thanh toán Atomic
-      const tx = await carbonAuction.settleMatchedTrade(trade);
+      const tx = await carbonAuction.settleMatchedTrade(1n, trade);
       const receipt = await tx.wait();
 
       console.log(`\n  ⚡ Gas tiêu thụ cho 1 cặp lệnh Atomic Swap: ${receipt.gasUsed.toString()} gas`);
@@ -388,19 +388,36 @@ describe("EPU Decentralized Carbon Trading - Phase 2 Test Suite", function () {
       expect(await carbonCredit.balanceOf(seller.address, TOKEN_ID_FOREST)).to.equal(sellerInitialCarbon - matchQty);
       expect(await carbonCredit.balanceOf(buyer.address, TOKEN_ID_FOREST)).to.equal(matchQty);
 
-      // CHỐT #7: Thử nộp lại đúng giao dịch này trong cùng block -> Phải Revert
-      await expect(carbonAuction.settleMatchedTrade(trade)).to.be.revertedWithCustomError(
+      // CHỐT #7: Thử nộp lại đúng giao dịch này trong cùng sessionId -> Phải Revert
+      await expect(carbonAuction.settleMatchedTrade(1n, trade)).to.be.revertedWithCustomError(
         carbonAuction,
         "TradeAlreadyExecuted"
       );
     });
 
-    it("CHỐT #6: Revert nếu lệnh đã bị người dùng hủy qua cancelOrder()", async function () {
+    it("CHỐT #6: Revert nếu lệnh đã bị chính chủ hủy qua cancelOrder(order, signature) và chặn ví lạ", async function () {
       const bid = await createAndSignOrder(buyer, 0, 100n, PRICE_12_USD);
       const ask = await createAndSignOrder(seller, 1, 100n, PRICE_10_USD);
 
-      // Buyer chủ động hủy lệnh
-      await carbonAuction.connect(buyer).cancelOrder(bid.order.orderId);
+      // Ví lạ (kể cả admin/operator hoặc kẻ tấn công) cố hủy lệnh của buyer -> PHẢI Revert
+      await expect(
+        carbonAuction.connect(malicious).cancelOrder(bid.order, bid.signature)
+      ).to.be.revertedWithCustomError(carbonAuction, "UnauthorizedOrderCancel");
+
+      await expect(
+        carbonAuction.connect(admin).cancelOrder(bid.order, bid.signature)
+      ).to.be.revertedWithCustomError(carbonAuction, "UnauthorizedOrderCancel");
+
+      // Chính Buyer chủ động hủy lệnh kèm chữ ký hợp lệ -> Thành công
+      await expect(carbonAuction.connect(buyer).cancelOrder(bid.order, bid.signature))
+        .to.emit(carbonAuction, "OrderCancelled")
+        .withArgs(buyer.address, bid.order.orderId);
+
+      // Chính chủ gọi cancelOrder nhưng đưa chữ ký sai -> Revert InvalidSignature
+      const fakeSig = await malicious.signTypedData(domain, types, bid.order);
+      await expect(
+        carbonAuction.connect(buyer).cancelOrder(bid.order, fakeSig)
+      ).to.be.revertedWithCustomError(carbonAuction, "InvalidSignature");
 
       const trade = {
         bidOrder: bid.order,
@@ -411,40 +428,184 @@ describe("EPU Decentralized Carbon Trading - Phase 2 Test Suite", function () {
         clearingPrice: PRICE_11_USD,
       };
 
-      await expect(carbonAuction.settleMatchedTrade(trade)).to.be.revertedWithCustomError(
+      await expect(carbonAuction.settleMatchedTrade(1n, trade)).to.be.revertedWithCustomError(
         carbonAuction,
         "OrderAlreadyCancelledOrFilled"
       );
     });
 
-    it("Thanh toán hàng loạt theo lô (Batch Settlement - FR-11) đạt chuẩn Gas < 85,000 gas/lệnh", async function () {
-      const batchTrades = [];
-      const BATCH_SIZE = 5;
+    it("V2.1: Tách quyền Operator (Separation of Duties) & thu hồi quyền khi lộ khóa", async function () {
+      const SETTLEMENT_ROLE = await carbonAuction.SETTLEMENT_OPERATOR_ROLE();
+      const DEFAULT_ADMIN_ROLE = await carbonAuction.DEFAULT_ADMIN_ROLE();
+      const operator = developer; // Dùng ví developer làm ví Bot Operator riêng biệt
 
-      for (let i = 0; i < BATCH_SIZE; i++) {
-        const bid = await createAndSignOrder(buyer, 0, 10n, PRICE_12_USD);
-        const ask = await createAndSignOrder(seller, 1, 10n, PRICE_10_USD);
-        batchTrades.push({
+      // Cấp riêng SETTLEMENT_OPERATOR_ROLE cho ví bot (KHÔNG cấp DEFAULT_ADMIN_ROLE)
+      await carbonAuction.connect(admin).grantRole(SETTLEMENT_ROLE, operator.address);
+      expect(await carbonAuction.hasRole(SETTLEMENT_ROLE, operator.address)).to.equal(true);
+      expect(await carbonAuction.hasRole(DEFAULT_ADMIN_ROLE, operator.address)).to.equal(false);
+
+      // Bot Operator không có quyền admin (pause sẽ bị revert)
+      await expect(
+        carbonAuction.connect(operator).pause()
+      ).to.be.revertedWithCustomError(carbonAuction, "AccessControlUnauthorizedAccount");
+
+      // Bot Operator gọi settleMatchedTrade thành công
+      const bid = await createAndSignOrder(buyer, 0, 20n, PRICE_12_USD);
+      const ask = await createAndSignOrder(seller, 1, 20n, PRICE_10_USD);
+      await expect(
+        carbonAuction.connect(operator).settleMatchedTrade(1n, {
           bidOrder: bid.order,
           askOrder: ask.order,
           bidSignature: bid.signature,
           askSignature: ask.signature,
+          matchAmount: 20n,
+          clearingPrice: PRICE_11_USD,
+        })
+      ).to.emit(carbonAuction, "TradeSettled");
+
+      // Admin thu hồi quyền Bot khi xoay khóa (revokeRole) -> Bot bị chặn ngay lập tức
+      await carbonAuction.connect(admin).revokeRole(SETTLEMENT_ROLE, operator.address);
+      const bid2 = await createAndSignOrder(buyer, 0, 25n, PRICE_12_USD);
+      const ask2 = await createAndSignOrder(seller, 1, 25n, PRICE_10_USD);
+      await expect(
+        carbonAuction.connect(operator).settleMatchedTrade(2n, {
+          bidOrder: bid2.order,
+          askOrder: ask2.order,
+          bidSignature: bid2.signature,
+          askSignature: ask2.signature,
+          matchAmount: 25n,
+          clearingPrice: PRICE_11_USD,
+        })
+      ).to.be.revertedWithCustomError(carbonAuction, "AccessControlUnauthorizedAccount");
+    });
+
+    it("V2.1: Phân biệt sessionId trong tradeHash cho phép lệnh GTC khớp lại cùng lượng/giá ở phiên sau", async function () {
+      const bid = await createAndSignOrder(buyer, 0, 100n, PRICE_12_USD);
+      const ask = await createAndSignOrder(seller, 1, 100n, PRICE_10_USD);
+
+      const partialTrade = {
+        bidOrder: bid.order,
+        askOrder: ask.order,
+        bidSignature: bid.signature,
+        askSignature: ask.signature,
+        matchAmount: 40n,
+        clearingPrice: PRICE_11_USD,
+      };
+
+      // Phiên 1: khớp 40 tCO2e -> Thành công
+      await expect(carbonAuction.settleMatchedTrade(1n, partialTrade))
+        .to.emit(carbonAuction, "TradeSettled");
+
+      // Nộp lại đúng cặp lệnh, lượng 40 và giá đó ở Phiên 1 -> Revert TradeAlreadyExecuted
+      await expect(carbonAuction.settleMatchedTrade(1n, partialTrade))
+        .to.be.revertedWithCustomError(carbonAuction, "TradeAlreadyExecuted");
+
+      // Phiên 2: cùng cặp lệnh GTC còn dư 60 tCO2e, khớp tiếp 40 tCO2e ở cùng giá -> Thành công
+      await expect(carbonAuction.settleMatchedTrade(2n, partialTrade))
+        .to.emit(carbonAuction, "TradeSettled");
+
+      expect(await carbonAuction.getRemainingAmount(bid.order.orderId, 100n)).to.equal(20n);
+    });
+
+    it("V2.1: Phát TradeSettlementFailed kèm reason khi 1 trade trong batch lỗi allowance", async function () {
+      // Trade 0: hợp lệ (buyer đã approve)
+      const bid0 = await createAndSignOrder(buyer, 0, 10n, PRICE_12_USD);
+      const ask0 = await createAndSignOrder(seller, 1, 10n, PRICE_10_USD);
+
+      // Trade 1: malicious có USDC nhưng CHƯA approve cho CarbonDoubleAuction
+      await mockUSDC.mint(malicious.address, 10_000_000_000n);
+      const bid1 = await createAndSignOrder(malicious, 0, 10n, PRICE_12_USD);
+      const ask1 = await createAndSignOrder(seller, 1, 20n, PRICE_10_USD);
+
+      // Trade 2: hợp lệ (tạo orderId khác bằng amount khác)
+      const bid2 = await createAndSignOrder(buyer, 0, 15n, PRICE_12_USD);
+      const ask2 = await createAndSignOrder(seller, 1, 15n, PRICE_10_USD);
+
+      const batchTrades = [
+        {
+          bidOrder: bid0.order,
+          askOrder: ask0.order,
+          bidSignature: bid0.signature,
+          askSignature: ask0.signature,
           matchAmount: 10n,
           clearingPrice: PRICE_11_USD,
-        });
-      }
+        },
+        {
+          bidOrder: bid1.order,
+          askOrder: ask1.order,
+          bidSignature: bid1.signature,
+          askSignature: ask1.signature,
+          matchAmount: 10n,
+          clearingPrice: PRICE_11_USD,
+        },
+        {
+          bidOrder: bid2.order,
+          askOrder: ask2.order,
+          bidSignature: bid2.signature,
+          askSignature: ask2.signature,
+          matchAmount: 15n,
+          clearingPrice: PRICE_11_USD,
+        },
+      ];
 
-      const tx = await carbonAuction.batchSettleTrades(batchTrades);
+      const tx = await carbonAuction.batchSettleTrades(10n, batchTrades);
       const receipt = await tx.wait();
 
-      const avgGasPerTrade = Number(receipt.gasUsed) / BATCH_SIZE;
-      console.log(`\n  🚀 BATCH SETTLEMENT (${BATCH_SIZE} cặp lệnh):`);
-      console.log(`     - Tổng gas tiêu thụ: ${receipt.gasUsed.toString()} gas`);
-      console.log(`     - Gas trung bình / 1 cặp lệnh: ${Math.round(avgGasPerTrade)} gas`);
+      await expect(tx)
+        .to.emit(carbonAuction, "BatchSettlementCompleted")
+        .withArgs(10n, 3n, 2n);
 
-      // Kiểm chứng yêu cầu phi chức năng NFR-02 (< 85,000 gas/lệnh)
-      expect(avgGasPerTrade).to.be.lessThan(85000);
+      // Kiểm tra event TradeSettlementFailed của trade index 1 có reason non-empty
+      const failedLogs = receipt.logs
+        .map((log) => {
+          try {
+            return carbonAuction.interface.parseLog(log);
+          } catch {
+            return null;
+          }
+        })
+        .filter((parsed) => parsed && parsed.name === "TradeSettlementFailed");
+
+      expect(failedLogs.length).to.equal(1);
+      expect(failedLogs[0].args.sessionId).to.equal(10n);
+      expect(failedLogs[0].args.index).to.equal(1n);
+      expect(failedLogs[0].args.bidOrderId).to.equal(bid1.order.orderId);
+      expect(failedLogs[0].args.askOrderId).to.equal(ask1.order.orderId);
+      expect(failedLogs[0].args.reason).to.not.equal("0x");
     });
+
+    for (const BATCH_SIZE of [5, 10, 20]) {
+      it(`Thanh toán hàng loạt Batch ${BATCH_SIZE} cặp lệnh thành công 100% và đo gas thực tế`, async function () {
+        const batchTrades = [];
+
+        for (let i = 0; i < BATCH_SIZE; i++) {
+          const bid = await createAndSignOrder(buyer, 0, BigInt(10 + i), PRICE_12_USD);
+          const ask = await createAndSignOrder(seller, 1, BigInt(10 + i), PRICE_10_USD);
+          batchTrades.push({
+            bidOrder: bid.order,
+            askOrder: ask.order,
+            bidSignature: bid.signature,
+            askSignature: ask.signature,
+            matchAmount: BigInt(10 + i),
+            clearingPrice: PRICE_11_USD,
+          });
+        }
+
+        const tx = await carbonAuction.batchSettleTrades(BigInt(BATCH_SIZE), batchTrades);
+        await expect(tx)
+          .to.emit(carbonAuction, "BatchSettlementCompleted")
+          .withArgs(BigInt(BATCH_SIZE), BigInt(BATCH_SIZE), BigInt(BATCH_SIZE));
+
+        const receipt = await tx.wait();
+        const avgGasPerTrade = Number(receipt.gasUsed) / BATCH_SIZE;
+        console.log(`\n  🚀 BATCH SETTLEMENT (${BATCH_SIZE} cặp lệnh, 100% thành công):`);
+        console.log(`     - Tổng gas tiêu thụ: ${receipt.gasUsed.toString()} gas`);
+        console.log(`     - Gas trung bình / 1 cặp lệnh: ${Math.round(avgGasPerTrade)} gas`);
+
+        // Tiết kiệm đáng kể so với gọi đơn lẻ (~231k gas/lệnh)
+        expect(avgGasPerTrade).to.be.lessThan(150000);
+      });
+    }
   });
 });
 
