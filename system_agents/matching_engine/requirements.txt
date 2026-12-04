@@ -4,4 +4,7 @@ fastapi==0.162.2
 uvicorn==0.54.0
 eth-account==0.14.0
 httpx==0.28.1   # chỉ cho test (TestClient của Starlette)
-web3==8.0.0     # chỉ cho settlement_submitter.py khi nối RPC thật (Web3Chain); logic lõi và test không cần
+# Khuyến nghị cho server (P3.4): backend C cho secp256k1 của eth_keys. Không có gói này eth_keys dùng backend
+# Python thuần, ecrecover ~9 ms/lệnh và là nút cổ chai của POST /orders khi tải đồng thời. Chưa đo trên máy dev.
+coincurve
+web3==8.0.0    # chỉ cho settlement_submitter.py khi nối RPC thật (Web3Chain); logic lõi và test không cần

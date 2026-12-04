@@ -1,0 +1,2 @@
+k,m,rule,scen,eval_scen,converged,n_iter,final_delta,loss,loss_ci95,eps_xval_rel,eps_xval_ci95,eps_opt_rel,bid_at_025,bid_at_050,bid_at_075,ask_at_025,ask_at_050,ask_at_075,seconds
+1,8,pair,40000,400000,False,40,0.00535733,0.02705563,0.00019374,0.00000000,0.00000000,0.00004931,0.212500,0.400000,0.525000,0.250000,0.500000,0.750000,465.28

@@ -676,6 +676,18 @@ def run_experiment_c(args: argparse.Namespace) -> int:
             final_delta = float(history[-1]) if history else 0.0
             v_knots = eq_res["v_knots"]
 
+            # Lưu nút chiến lược (cùng định dạng export_strategies_c.py) để kiểm tra nhiều đơn vị không
+            # phải tìm cân bằng lại; file nhỏ (vài KB).
+            strat_path = out_dir / "strategies" / f"strategy_k{k:g}_m{m}_{rule}.npz"
+            strat_path.parent.mkdir(parents=True, exist_ok=True)
+            np.savez(
+                strat_path,
+                v_knots=np.asarray(v_knots, dtype=float),
+                bid_knots=np.asarray(strategy[0], dtype=float),
+                ask_knots=np.asarray(strategy[1], dtype=float),
+                k=k, m=m, rule=rule, scen=scen, iters=iters, converged=converged,
+            )
+
             # 3. Đo epsilon
             eps_res = epsilon(
                 strategy=strategy,
