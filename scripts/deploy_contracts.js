@@ -50,6 +50,23 @@ async function main() {
   await carbonCredit.grantRole(AUCTION_ROLE, carbonAuctionAddress);
   console.log("✅ Đã cấp AUCTION_CONTRACT_ROLE cho CarbonDoubleAuction trên CarbonCredit1155");
 
+  // 5. Tách quyền Operator (Separation of Duties)
+  const operatorWallet = process.env.OPERATOR_WALLET;
+  if (operatorWallet && ethers.isAddress(operatorWallet)) {
+    const SETTLEMENT_ROLE = await carbonAuction.SETTLEMENT_OPERATOR_ROLE();
+    const DEFAULT_ADMIN_ROLE = await carbonAuction.DEFAULT_ADMIN_ROLE();
+    if (operatorWallet.toLowerCase() === deployer.address.toLowerCase()) {
+      console.log("⚠️ CẢNH BÁO: Không nên dùng ví Deployer làm Bot Operator!");
+    } else {
+      await carbonAuction.grantRole(SETTLEMENT_ROLE, operatorWallet);
+      const isOperator = await carbonAuction.hasRole(SETTLEMENT_ROLE, operatorWallet);
+      const isAdmin = await carbonAuction.hasRole(DEFAULT_ADMIN_ROLE, operatorWallet);
+      console.log(`✅ Đã cấp SETTLEMENT_OPERATOR_ROLE cho Bot: ${operatorWallet} (hasOperator=${isOperator}, hasAdmin=${isAdmin})`);
+    }
+  } else {
+    console.log("ℹ️ Chưa đặt OPERATOR_WALLET trong .env; dùng scripts/setup_operator_bot.js để cấp quyền riêng cho Bot.");
+  }
+
   console.log("\n=================================================================");
   console.log("🎉 TẤT CẢ HỢP ĐỒNG ĐÃ ĐƯỢC TRIỂN KHAI VÀ LIÊN KẾT THÀNH CÔNG!");
   console.log("=================================================================");

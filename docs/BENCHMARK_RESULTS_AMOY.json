@@ -1,50 +1,58 @@
 [
   {
     "action": "Khởi tạo Lô Tín chỉ (mintProjectLot)",
-    "txHash": "0x70030602f06059860a162f8173a94b52bfc5b4b1b0fcbb13be182115d223c191",
+    "txHash": "0x2bc8d65c43525aa3fb84f2ceb3d4d7f84cc266da43ecdfee8dccfa5b8ff167fc",
     "gasUsed": 309894,
-    "costPOL": "0.010846290019523322",
+    "costPOL": "0.02014311",
     "avgGasPerTrade": 309894,
     "savingsPercent": "0% (Baseline)"
   },
   {
     "action": "Khớp lệnh Đơn lẻ (settleMatchedTrade)",
-    "txHash": "0x96b795e9d891be0ede5124044aae3048447486bc07092aa5cb33f320ccfb82fe",
-    "gasUsed": 286145,
-    "costPOL": "0.010015075018027135",
-    "avgGasPerTrade": 286145,
+    "txHash": "0x4b9528ec726726b8f9c6b2eefb471931a9d1e4305172515b85d44a2f6ef7459b",
+    "gasUsed": 286608,
+    "costPOL": "0.01862952",
+    "avgGasPerTrade": 286608,
     "savingsPercent": "0% (Baseline)"
   },
   {
     "action": "Khớp lô 5 cặp lệnh (Batch 5)",
-    "txHash": "0x35df6836aec429e7890c56be47bfd8c9ed1084b50ad43473ec3ab30ef3787187",
-    "gasUsed": 763384,
-    "costPOL": "0.026718440048093192",
-    "avgGasPerTrade": 152677,
+    "txHash": "0x660fa3d231312a2ee0ee5ab19e6b06366ef83ea62813227798ce4522f632dd43",
+    "gasUsed": 765415,
+    "costPOL": "0.049751975",
+    "avgGasPerTrade": 153083,
     "savingsPercent": "-46.6%"
   },
   {
     "action": "Khớp lô 10 cặp lệnh (Batch 10)",
-    "txHash": "0xd499608a97dc731205e37c109f8a2ba6e5196d73dfe3ed772bed5f34e2b5c8b4",
-    "gasUsed": 1420946,
-    "costPOL": "0.049733110089519598",
-    "avgGasPerTrade": 142095,
+    "txHash": "0x6ef47ec49022d2b936ac5047803ad9b47414ce3dfc933136dc2ebf858e7af5bf",
+    "gasUsed": 1424402,
+    "costPOL": "0.09258613",
+    "avgGasPerTrade": 142440,
     "savingsPercent": "-50.3%"
   },
   {
     "action": "Khớp lô 20 cặp lệnh (Batch 20)",
-    "txHash": "0x5fc657bf3715b3a9536ffc39b1fa6181eeee243656f5973b829caf3abfa51e68",
-    "gasUsed": 2735854,
-    "costPOL": "0.095754890172358802",
-    "avgGasPerTrade": 136793,
+    "txHash": "0x3d20be08c38c4d48f3c21f26ce00369ebbb74ad0bc9dc11d185455dc9cd12619",
+    "gasUsed": 2742124,
+    "costPOL": "0.17823806",
+    "avgGasPerTrade": 137106,
     "savingsPercent": "-52.2%"
   },
   {
     "action": "Tiêu hủy Bù đắp (retireCarbonCredit)",
-    "txHash": "0x007c649d04977c061b132081743af2a23b0ec55a1af116b8a1064f217b4e128e",
+    "txHash": "0x618c3492a56d2faf1571675b7588cdd9d440932fc769fbf392ec97e1d3e53baf",
     "gasUsed": 66365,
-    "costPOL": "0.002322775004180995",
+    "costPOL": "0.004313725",
     "avgGasPerTrade": 66365,
     "savingsPercent": "N/A"
+  },
+  {
+    "action": "Batch 5 có 1 Trade lỗi (TradeSettlementFailed)",
+    "txHash": "0xafc4e59b3c984947ff9f91a6fe985f12866c723edba5efa54a7a7cbb7dd127e2",
+    "gasUsed": 766429,
+    "costPOL": "0.049817885",
+    "avgGasPerTrade": 191607,
+    "savingsPercent": "4/5 Settled + 1 Failed Event"
   }
 ]
