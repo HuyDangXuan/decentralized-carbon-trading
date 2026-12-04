@@ -5,7 +5,7 @@ const { ethers } = require("hardhat");
  * Dành cho: Nguyễn Hoàng Đức (Smart Contract Architect)
  *
  * Biến môi trường tùy chọn (.env):
- * - AUCTION_CONTRACT_ADDRESS: Địa chỉ CarbonDoubleAuction (mặc định: Amoy v2.0 hoặc truyền bản v2.1 mới)
+ * - AUCTION_CONTRACT_ADDRESS: Địa chỉ CarbonDoubleAuction (mặc định: Amoy v2.1)
  * - OPERATOR_WALLET: Địa chỉ ví Bot Operator (mặc định: 0xa4b198e0f6EB111F6B1dcc1c898C024222240EDE)
  * - REVOKE_OPERATOR_WALLET: (Tùy chọn) Địa chỉ ví Operator cũ cần thu hồi quyền khi lộ khóa / xoay khóa
  * - FUND_POL_AMOUNT: Số POL gửi thêm nếu cần (mặc định: "0", đặt ví dụ "0.1" khi cần tài trợ gas)
@@ -22,7 +22,7 @@ async function main() {
 
   const PHI_BOT_WALLET = process.env.OPERATOR_WALLET || "0xa4b198e0f6EB111F6B1dcc1c898C024222240EDE";
   const REVOKE_WALLET = process.env.REVOKE_OPERATOR_WALLET || "";
-  const AUCTION_ADDR = process.env.AUCTION_CONTRACT_ADDRESS || "0x6Ee8284848Cf08527175a321fF4B5C5b7e61c46f";
+  const AUCTION_ADDR = process.env.AUCTION_CONTRACT_ADDRESS || "0x45A7A90b137db756B5d9a3F9425754CcF15f5e56";
   const FUND_POL_AMOUNT = process.env.FUND_POL_AMOUNT || "0";
 
   if (PHI_BOT_WALLET.toLowerCase() === deployer.address.toLowerCase()) {
