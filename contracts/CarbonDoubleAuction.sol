@@ -56,6 +56,7 @@ contract CarbonDoubleAuction is EIP712, AccessControl, ReentrancyGuard {
     error EmptyBatchArray();
     error ZeroAddressNotAllowed();
     error ContractIsPaused();
+    error UnauthorizedOrderCancel(bytes32 orderId, address caller, address owner);
 
     // =====================================================================
     //                          STRUCTS
@@ -111,9 +112,10 @@ contract CarbonDoubleAuction is EIP712, AccessControl, ReentrancyGuard {
     //                              EVENTS
     // =====================================================================
     event TradeSettled(
+        uint256 indexed sessionId,
         bytes32 indexed tradeHash,
         bytes32 indexed bidOrderId,
-        bytes32 indexed askOrderId,
+        bytes32 askOrderId,
         address buyer,
         address seller,
         uint256 tokenId,
@@ -124,7 +126,14 @@ contract CarbonDoubleAuction is EIP712, AccessControl, ReentrancyGuard {
 
     event OrderCancelled(address indexed trader, bytes32 indexed orderId);
     event UserNonceIncremented(address indexed trader, uint256 newNonce);
-    event BatchSettlementCompleted(uint256 tradesCount, uint256 successCount);
+    event BatchSettlementCompleted(uint256 indexed sessionId, uint256 tradesCount, uint256 successCount);
+    event TradeSettlementFailed(
+        uint256 indexed sessionId,
+        uint256 indexed index,
+        bytes32 indexed bidOrderId,
+        bytes32 askOrderId,
+        bytes reason
+    );
 
     // =====================================================================
     //                           CONSTRUCTOR
@@ -158,13 +167,13 @@ contract CarbonDoubleAuction is EIP712, AccessControl, ReentrancyGuard {
      *
      * @param trade Cấu trúc dữ liệu cặp lệnh Bid/Ask kèm chữ ký EIP-712
      */
-    function settleMatchedTrade(MatchedTrade calldata trade)
+    function settleMatchedTrade(uint256 sessionId, MatchedTrade calldata trade)
         external
         onlyRole(SETTLEMENT_OPERATOR_ROLE)
         whenNotPaused
         nonReentrant
     {
-        _executeSettlement(trade);
+        _executeSettlement(sessionId, trade);
     }
 
     // =====================================================================
@@ -175,9 +184,10 @@ contract CarbonDoubleAuction is EIP712, AccessControl, ReentrancyGuard {
      * @notice Thanh quyết toán hàng loạt nhiều cặp lệnh trong 1 giao dịch (Batch Settlement).
      * Gom 10-20 cặp lệnh vào 1 TX để tiết kiệm gas overhead > 60%.
      *
+     * @param sessionId Mã phiên đấu giá để phân biệt khớp lại giữa các phiên (anti-replay theo phiên)
      * @param trades Mảng các cặp lệnh đã khớp từ phiên đấu giá
      */
-    function batchSettleTrades(MatchedTrade[] calldata trades)
+    function batchSettleTrades(uint256 sessionId, MatchedTrade[] calldata trades)
         external
         onlyRole(SETTLEMENT_OPERATOR_ROLE)
         whenNotPaused
@@ -189,32 +199,37 @@ contract CarbonDoubleAuction is EIP712, AccessControl, ReentrancyGuard {
 
         for (uint256 i = 0; i < trades.length; i++) {
             // Mỗi trade trong batch được xử lý độc lập
-            // Nếu 1 trade lỗi, nó bị bỏ qua, không ảnh hưởng toàn batch
-            try this.executeSettlementExternal(trades[i]) {
+            // Nếu 1 trade lỗi, phát sự kiện TradeSettlementFailed kèm reason để off-chain ghi nhận
+            try this.executeSettlementExternal(sessionId, trades[i]) {
                 successCount++;
-            } catch {
-                // Giao dịch lỗi bị bỏ qua, tiếp tục xử lý trade tiếp theo
-                // (DoS Protection - Chống 1 lệnh lỗi làm tắc toàn batch)
+            } catch (bytes memory reason) {
+                emit TradeSettlementFailed(
+                    sessionId,
+                    i,
+                    trades[i].bidOrder.orderId,
+                    trades[i].askOrder.orderId,
+                    reason
+                );
             }
         }
 
-        emit BatchSettlementCompleted(trades.length, successCount);
+        emit BatchSettlementCompleted(sessionId, trades.length, successCount);
     }
 
     /**
      * @dev Hàm internal được gọi qua try/catch trong batchSettleTrades.
      * Phải dùng external để try/catch hoạt động đúng trong Solidity.
      */
-    function executeSettlementExternal(MatchedTrade calldata trade) external {
+    function executeSettlementExternal(uint256 sessionId, MatchedTrade calldata trade) external {
         require(msg.sender == address(this), "Internal only");
-        _executeSettlement(trade);
+        _executeSettlement(sessionId, trade);
     }
 
     // =====================================================================
     //     INTERNAL: SETTLEMENT LOGIC VỚI 7 CHỐT CHẶN BẢO MẬT
     // =====================================================================
 
-    function _executeSettlement(MatchedTrade calldata trade) internal {
+    function _executeSettlement(uint256 sessionId, MatchedTrade calldata trade) internal {
         Order calldata bid = trade.bidOrder;
         Order calldata ask = trade.askOrder;
 
@@ -285,10 +300,11 @@ contract CarbonDoubleAuction is EIP712, AccessControl, ReentrancyGuard {
         }
 
         // ═══════════════════════════════════════════════════════════════
-        // CHỐT CHẶN #7: Chống nộp trùng giao dịch (Anti-Replay)
-        // Mã băm tất định dựa trên cặp lệnh, khối lượng và giá khớp
+        // CHỐT CHẶN #7: Chống nộp trùng giao dịch (Anti-Replay theo phiên)
+        // Mã băm tất định dựa trên sessionId, cặp lệnh, khối lượng và giá khớp
         // ═══════════════════════════════════════════════════════════════
-        bytes32 tradeHash = keccak256(abi.encodePacked(
+        bytes32 tradeHash = keccak256(abi.encode(
+            sessionId,
             bid.orderId,
             ask.orderId,
             trade.matchAmount,
@@ -324,6 +340,7 @@ contract CarbonDoubleAuction is EIP712, AccessControl, ReentrancyGuard {
         carbonToken.safeTransferFrom(ask.trader, bid.trader, bid.tokenId, trade.matchAmount, "");
 
         emit TradeSettled(
+            sessionId,
             tradeHash,
             bid.orderId,
             ask.orderId,
@@ -371,12 +388,17 @@ contract CarbonDoubleAuction is EIP712, AccessControl, ReentrancyGuard {
     // =====================================================================
 
     /**
-     * @notice Hủy một lệnh cụ thể (Soft Cancel)
-     * @param orderId Mã lệnh cần hủy
+     * @notice Hủy một lệnh cụ thể (Soft Cancel) - chỉ chính chủ lệnh kèm chữ ký EIP-712 hợp lệ
+     * @param order Thông tin lệnh cần hủy
+     * @param signature Chữ ký EIP-712 của chính trader đối với lệnh đó
      */
-    function cancelOrder(bytes32 orderId) external {
-        cancelledOrders[orderId] = true;
-        emit OrderCancelled(msg.sender, orderId);
+    function cancelOrder(Order calldata order, bytes calldata signature) external {
+        if (msg.sender != order.trader) {
+            revert UnauthorizedOrderCancel(order.orderId, msg.sender, order.trader);
+        }
+        _verifyOrderSignature(order, signature);
+        cancelledOrders[order.orderId] = true;
+        emit OrderCancelled(order.trader, order.orderId);
     }
 
     /**
