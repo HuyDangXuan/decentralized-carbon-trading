@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { concatHex, keccak256, toHex, verifyTypedData, zeroAddress } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { buildOrderMessage, getEIP712Domain, MAX_UINT128, microUsdcToUsd, ORDER_TYPES, OrderType, parseCreditAmount, parseTokenId, resolveOrderSigning, SRS_ORDER_TYPES, TimeInForce, usdToMicroUsdc } from "../src/lib/orders";
+import { buildCancelMessage, buildOrderMessage, CANCEL_TYPES, getEIP712Domain, MAX_UINT128, microUsdcToUsd, ORDER_TYPES, OrderType, parseCreditAmount, parseTokenId, resolveOrderSigning, SRS_ORDER_TYPES, TimeInForce, toContractOrderTuple, usdToMicroUsdc } from "../src/lib/orders";
 
 // Public deterministic test key. Never used for a network transaction.
 const account = privateKeyToAccount(`0x${"01".repeat(32)}`);
@@ -63,4 +63,36 @@ test("the deployed Amoy type hash selects the exact verified order schema", asyn
   assert.equal(await verifyTypedData({ ...data, address: account.address, signature }), true);
   assert.equal(await verifyTypedData({ ...data, types: SRS_ORDER_TYPES, message: { ...message, timeInForce: params.timeInForce }, address: account.address, signature }), false);
   assert.throws(() => resolveOrderSigning(`0x${"00".repeat(32)}`), /chưa được hỗ trợ/);
+});
+test("CancelRequest signs EIP-712 payload and toContractOrderTuple preserves bigint tuple", async () => {
+  const domain = getEIP712Domain(80002, auction);
+  const orderMsg = buildOrderMessage(account.address, params, 7n, 1000n);
+  const cancelMsg = buildCancelMessage(orderMsg.orderId, 42n, 2500n, 1000n);
+  assert.equal(cancelMsg.orderId, orderMsg.orderId.toLowerCase());
+  assert.equal(cancelMsg.cancelNonce, 42n);
+  const signature = await account.signTypedData({
+    domain, types: CANCEL_TYPES, primaryType: "CancelRequest", message: cancelMsg,
+  });
+  assert.equal(
+    await verifyTypedData({ domain, types: CANCEL_TYPES, primaryType: "CancelRequest", message: cancelMsg, address: account.address, signature }),
+    true
+  );
+  assert.throws(() => buildCancelMessage("0x1234", 1n, 2000n, 1000n), /bytes32/);
+  assert.throws(() => buildCancelMessage(orderMsg.orderId, 1n, 1000n, 1000n), /tương lai/);
+
+  const tuple = toContractOrderTuple({
+    orderId: orderMsg.orderId,
+    trader: account.address,
+    orderType: OrderType.BID,
+    timeInForce: TimeInForce.GTC,
+    tokenId: "101",
+    amount: "3",
+    pricePerUnit: "14500000",
+    nonce: "7",
+    deadline: "2000",
+    signature,
+    chainId: 80002,
+    verifyingContract: auction,
+  });
+  assert.deepEqual(tuple, orderMsg);
 });

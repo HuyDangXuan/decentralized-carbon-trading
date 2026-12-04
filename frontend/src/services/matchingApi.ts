@@ -1,14 +1,46 @@
-import { TimeInForce, type SignedOrder } from "../lib/orders";
+import { microUsdcToUsd, TimeInForce, type SignedCancelRequest, type SignedOrder } from "../lib/orders";
 
 const API_BASE_URL = "/matching";
 const WS_BASE_URL = process.env.NEXT_PUBLIC_MATCHING_WS_URL ?? "ws://localhost:8000";
-export interface ApiResponse<T> { success: boolean; data?: T; error?: string; timestamp: number }
+export interface ApiResponse<T> {
+  success: boolean;
+  data?: T;
+  error?: string;
+  errorCode?: string;
+  httpStatus?: number;
+  timestamp: number;
+}
 export const ORDER_STATUSES = ["NEW", "ACTIVE", "PARTIALLY_FILLED", "FILLED", "ROLLED_OVER", "EXPIRED", "CANCELLED", "REJECTED", "ONCHAIN_PENDING", "SETTLED_FINAL"] as const;
 export type OrderStatus = typeof ORDER_STATUSES[number];
+export const CANCELLABLE_ORDER_STATUSES: readonly OrderStatus[] = ["NEW", "ACTIVE", "PARTIALLY_FILLED", "ROLLED_OVER"];
+export function isOrderCancellable(status: OrderStatus): boolean {
+  return CANCELLABLE_ORDER_STATUSES.includes(status);
+}
 export interface OrderBookEntry {
   orderId: string; trader: string; orderType: "BID" | "ASK"; tokenId: string;
   amount: string; remainingAmount: string; pricePerUnit: string; status: OrderStatus;
   createdAt?: number; rolloverCount?: number;
+  filledAmount?: string; settledAmount?: string; deadline?: string; timeInForce?: "GTC" | "IOC";
+}
+export interface OracleCorridor {
+  tokenId: string;
+  projectType: string;
+  deviationPct: number;
+  referenceMicroUsdc: string;
+  floorMicroUsdc: string;
+  ceilingMicroUsdc: string;
+  enforced: boolean;
+}
+export interface SessionMatchDetail {
+  bidOrderId: string;
+  askOrderId: string;
+  tokenId: string;
+  amount: string;
+  clearingPrice: string;
+  tradeHash: string | null;
+  settlementStatus: "pending" | "settled" | "failed";
+  txHash?: string | null;
+  failureReason?: string | null;
 }
 export interface OrderBookLevel { pricePerUnit: string; remainingAmount: string; orderCount: number }
 export interface OrderBookSnapshot { tokenId: string; bids: OrderBookLevel[]; asks: OrderBookLevel[]; lastClearingPrice?: string }
@@ -56,6 +88,10 @@ export function normalizeOrder(value: unknown): OrderBookEntry {
   const amount = uint(data.amount, "amount");
   const remaining = uint(field(data, "remainingAmount", "remaining_amount"), "remaining_amount");
   if (BigInt(remaining) > BigInt(amount)) throw new Error("Khối lượng còn lại vượt tổng khối lượng lệnh.");
+  const filled = field(data, "filledAmount", "filled_amount");
+  const settled = field(data, "settledAmount", "settled_amount");
+  const deadline = data.deadline;
+  const tif = field(data, "timeInForce", "time_in_force");
   return {
     orderId: string(field(data, "orderId", "order_id"), "order_id"),
     trader: string(data.trader ?? data.trader_address, "trader"),
@@ -66,6 +102,10 @@ export function normalizeOrder(value: unknown): OrderBookEntry {
     pricePerUnit: uint(field(data, "pricePerUnit", "price_per_unit"), "price_per_unit"),
     status: status(data.status),
     ...(field(data, "rolloverCount", "rollover_count") !== undefined ? { rolloverCount: safeInteger(field(data, "rolloverCount", "rollover_count"), "rollover_count") } : {}),
+    ...(filled !== undefined ? { filledAmount: uint(filled, "filled_amount") } : {}),
+    ...(settled !== undefined ? { settledAmount: uint(settled, "settled_amount") } : {}),
+    ...(deadline !== undefined ? { deadline: uint(deadline, "deadline") } : {}),
+    ...(tif === "GTC" || tif === "IOC" ? { timeInForce: tif } : {}),
   };
 }
 function normalizeBookSide(rows: unknown[], tokenId: string, side: "BID" | "ASK"): OrderBookLevel[] {
@@ -120,6 +160,52 @@ function describeError(value: unknown): string {
   return "Matching Engine từ chối yêu cầu.";
 }
 
+function formatErrorMessage(data: JsonObject, httpStatus: number): { error: string; errorCode?: string } {
+  const errorCode = typeof data.error_code === "string"
+    ? data.error_code
+    : typeof data.errorCode === "string"
+      ? data.errorCode
+      : undefined;
+
+  if (errorCode === "PRICE_OUT_OF_BOUNDS") {
+    const baseDetail = typeof data.detail === "string" ? data.detail : "Giá đặt nằm ngoài biên độ Oracle cho phép.";
+    const floorRaw = field(data, "floorMicroUsdc", "floor_micro_usdc");
+    const ceilRaw = field(data, "ceilingMicroUsdc", "ceiling_micro_usdc");
+    if (floorRaw !== undefined && ceilRaw !== undefined) {
+      try {
+        const floorUsd = microUsdcToUsd(BigInt(uint(floorRaw, "floor_micro_usdc")));
+        const ceilUsd = microUsdcToUsd(BigInt(uint(ceilRaw, "ceiling_micro_usdc")));
+        return { errorCode, error: `${baseDetail} (Biên độ hợp lệ: ${floorUsd} – ${ceilUsd} USDC/tCO₂e)` };
+      } catch {
+        return { errorCode, error: baseDetail };
+      }
+    }
+    return { errorCode, error: baseDetail };
+  }
+
+  return { errorCode, error: describeError(data.detail ?? data.error ?? `HTTP ${httpStatus}`) };
+}
+
+export function normalizeOracleCorridor(value: unknown, expectedTokenId?: string): OracleCorridor {
+  const data = object(value);
+  const rawToken = field(data, "tokenId", "token_id");
+  const tokenId = rawToken !== undefined ? uint(rawToken, "token_id") : (expectedTokenId ?? "0");
+  if (expectedTokenId && tokenId !== expectedTokenId) {
+    throw new Error("API trả dải giá Oracle của token khác.");
+  }
+  const deviationRaw = field(data, "deviationPct", "deviation_pct");
+  const deviationPct = typeof deviationRaw === "number" && Number.isFinite(deviationRaw) ? deviationRaw : 0.2;
+  return {
+    tokenId,
+    projectType: typeof data.project_type === "string" ? data.project_type : typeof data.projectType === "string" ? data.projectType : "DEFAULT",
+    deviationPct,
+    referenceMicroUsdc: uint(field(data, "referenceMicroUsdc", "reference_micro_usdc"), "reference_micro_usdc"),
+    floorMicroUsdc: uint(field(data, "floorMicroUsdc", "floor_micro_usdc"), "floor_micro_usdc"),
+    ceilingMicroUsdc: uint(field(data, "ceilingMicroUsdc", "ceiling_micro_usdc"), "ceiling_micro_usdc"),
+    enforced: Boolean(data.enforced),
+  };
+}
+
 export class MatchingApiClient {
   constructor(private baseUrl = API_BASE_URL, private fetcher: typeof fetch = (input, init) => fetch(input, init), private timeoutMs = 10000) {
     this.baseUrl = baseUrl.replace(/\/$/, "");
@@ -127,19 +213,49 @@ export class MatchingApiClient {
   private async request<T>(method: string, path: string, body: unknown, parse: (value: unknown) => T): Promise<ApiResponse<T>> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let httpStatus: number | undefined;
     try {
       const response = await this.fetcher(`${this.baseUrl}/api/v1${path}`, {
         method, signal: controller.signal,
         ...(body !== undefined ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
         cache: "no-store",
       });
-      const payload: unknown = await response.json();
+      httpStatus = response.status;
+      const rawText = await response.text();
+      let payload: unknown;
+      try {
+        payload = JSON.parse(rawText);
+      } catch {
+        if (!response.ok) {
+          return {
+            success: false,
+            error: `Máy chủ Matching Engine chưa phản hồi (HTTP ${response.status}).`,
+            httpStatus: response.status,
+            timestamp: Date.now(),
+          };
+        }
+        throw new Error("Phản hồi API không phải JSON hợp lệ.");
+      }
       const data = object(payload);
-      if (!response.ok || data.success === false) throw new Error(describeError(data.detail ?? data.error ?? `HTTP ${response.status}`));
-      return { success: true, data: parse(data.success === true ? data.data : payload), timestamp: Date.now() };
+      if (!response.ok || data.success === false) {
+        const formatted = formatErrorMessage(data, response.status);
+        return {
+          success: false,
+          error: formatted.error,
+          ...(formatted.errorCode ? { errorCode: formatted.errorCode } : {}),
+          httpStatus: response.status,
+          timestamp: Date.now(),
+        };
+      }
+      return { success: true, data: parse(data.success === true ? data.data : payload), httpStatus: response.status, timestamp: Date.now() };
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : "Lỗi không xác định";
-      return { success: false, error: controller.signal.aborted ? "Matching Engine phản hồi quá lâu. Kiểm tra trạng thái lệnh trước khi gửi lại." : detail, timestamp: Date.now() };
+      return {
+        success: false,
+        error: controller.signal.aborted ? "Matching Engine phản hồi quá lâu. Kiểm tra trạng thái lệnh trước khi gửi lại." : detail,
+        ...(httpStatus !== undefined ? { httpStatus } : {}),
+        timestamp: Date.now(),
+      };
     } finally { clearTimeout(timer); }
   }
   submitOrder(order: SignedOrder): Promise<ApiResponse<SubmitOrderResponse>> {
@@ -166,10 +282,52 @@ export class MatchingApiClient {
       return order;
     });
   }
-  cancelOrder(orderId: string, trader: string, signature: string): Promise<ApiResponse<SubmitOrderResponse>> {
-    return this.request("DELETE", `/orders/${encodeURIComponent(orderId)}`, { trader, signature }, value => {
+  listOrders(trader: string, tokenId?: string): Promise<ApiResponse<OrderBookEntry[]>> {
+    const params = new URLSearchParams({ trader });
+    if (tokenId !== undefined && tokenId !== "") params.set("tokenId", tokenId);
+    return this.request("GET", `/orders?${params.toString()}`, undefined, value => {
+      const data = object(value);
+      if (!Array.isArray(data.orders)) throw new Error("API thiếu danh sách lệnh orders.");
+      const normalized = data.orders.map(item => normalizeOrder(item));
+      return normalized.filter(order => !tokenId || order.tokenId === tokenId);
+    });
+  }
+  cancelOrder(cancel: Pick<SignedCancelRequest, "orderId" | "signature" | "cancelNonce" | "deadline"> & Partial<Pick<SignedCancelRequest, "trader" | "chainId" | "verifyingContract">>): Promise<ApiResponse<SubmitOrderResponse>> {
+    return this.request("DELETE", `/orders/${encodeURIComponent(cancel.orderId)}`, {
+      signature: cancel.signature,
+      cancelNonce: cancel.cancelNonce,
+      deadline: cancel.deadline,
+      ...(cancel.trader ? { trader: cancel.trader } : {}),
+      ...(cancel.chainId ? { chainId: cancel.chainId } : {}),
+      ...(cancel.verifyingContract ? { verifyingContract: cancel.verifyingContract } : {}),
+    }, value => {
       const data = object(value);
       return { orderId: string(field(data, "orderId", "order_id"), "order_id"), status: status(data.status) };
+    });
+  }
+  getOracleCorridor(tokenId: string): Promise<ApiResponse<OracleCorridor>> {
+    return this.request("GET", `/oracle/corridor/${encodeURIComponent(tokenId)}`, undefined, value => normalizeOracleCorridor(value, tokenId));
+  }
+  listSessionMatches(sessionId: string): Promise<ApiResponse<SessionMatchDetail[]>> {
+    return this.request("GET", `/sessions/${encodeURIComponent(sessionId)}/matches`, undefined, value => {
+      const data = object(value);
+      const rows = Array.isArray(data.matches) ? data.matches : [];
+      return rows.map(row => {
+        const item = object(row);
+        const settlementRaw = String(item.settlement_status ?? "pending").toLowerCase();
+        const settlementStatus = settlementRaw === "settled" || settlementRaw === "failed" ? settlementRaw : "pending";
+        return {
+          bidOrderId: string(field(item, "bidOrderId", "bid_order_id"), "bidOrderId"),
+          askOrderId: string(field(item, "askOrderId", "ask_order_id"), "askOrderId"),
+          tokenId: uint(field(item, "tokenId", "token_id"), "tokenId"),
+          amount: uint(item.amount, "amount"),
+          clearingPrice: uint(field(item, "clearingPrice", "clearing_price"), "clearingPrice"),
+          tradeHash: typeof item.tradeHash === "string" ? item.tradeHash : null,
+          settlementStatus,
+          txHash: typeof item.tx_hash === "string" ? item.tx_hash : null,
+          failureReason: typeof item.failure_reason === "string" ? item.failure_reason : null,
+        };
+      });
     });
   }
   getOrderBook(tokenId: string): Promise<ApiResponse<OrderBookSnapshot>> {

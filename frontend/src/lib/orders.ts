@@ -14,6 +14,13 @@ export const ORDER_TYPES = {
   ],
 } as const;
 export const ORDER_TYPE_STRING = "Order(bytes32 orderId,address trader,uint8 orderType,uint256 tokenId,uint128 amount,uint128 pricePerUnit,uint256 nonce,uint256 deadline)";
+export const CANCEL_TYPES = {
+  CancelRequest: [
+    { name: "orderId", type: "bytes32" },
+    { name: "cancelNonce", type: "uint256" },
+    { name: "deadline", type: "uint256" },
+  ],
+} as const;
 // Extended SRS §3.4 schema (9 fields, includes timeInForce) for forward compatibility.
 export const SRS_ORDER_TYPES = {
   Order: [
@@ -88,6 +95,10 @@ export function usdToMicroUsdc(value: string): bigint {
   return price;
 }
 export function microUsdcToUsd(value: bigint): string { return formatUnits(value, 6); }
+export function computeRequiredUsdcMicro(amount: bigint, pricePerUnit: bigint): bigint {
+  if (amount < 1n || pricePerUnit < 1n) throw new Error("Khối lượng và giá phải lớn hơn 0.");
+  return amount * pricePerUnit;
+}
 export function buildOrderMessage(trader: Address, params: OrderParams, nonce: bigint, now = BigInt(Math.floor(Date.now() / 1000))): OrderMessage {
   if (!isAddress(trader) || trader.toLowerCase() === zeroAddress) throw new Error("Địa chỉ ví không hợp lệ.");
   if (![OrderType.BID, OrderType.ASK].includes(params.orderType)) throw new Error("Loại lệnh không hợp lệ.");
@@ -113,5 +124,55 @@ export function buildOrderMessage(trader: Address, params: OrderParams, nonce: b
     pricePerUnit: params.pricePerUnit,
     nonce,
     deadline,
+  };
+}
+
+export interface CancelRequestMessage {
+  orderId: Hex;
+  cancelNonce: bigint;
+  deadline: bigint;
+}
+
+export interface SignedCancelRequest {
+  orderId: Hex;
+  trader: Address;
+  cancelNonce: string;
+  deadline: string;
+  signature: Hex;
+  chainId: number;
+  verifyingContract: Address;
+}
+
+const BYTES32_REGEX = /^0x[0-9a-fA-F]{64}$/;
+
+export function buildCancelMessage(
+  orderId: Hex,
+  cancelNonce: bigint,
+  deadline?: bigint,
+  now = BigInt(Math.floor(Date.now() / 1000))
+): CancelRequestMessage {
+  if (!BYTES32_REGEX.test(orderId)) throw new Error("Mã lệnh orderId phải là bytes32 hợp lệ.");
+  if (cancelNonce < 0n || cancelNonce > MAX_UINT256) throw new Error("cancelNonce không hợp lệ.");
+  const resolvedDeadline = deadline ?? now + 600n;
+  if (resolvedDeadline <= now || resolvedDeadline > MAX_UINT256) {
+    throw new Error("Thời hạn hủy lệnh phải nằm trong tương lai.");
+  }
+  return {
+    orderId: orderId.toLowerCase() as Hex,
+    cancelNonce,
+    deadline: resolvedDeadline,
+  };
+}
+
+export function toContractOrderTuple(order: SignedOrder): OrderMessage {
+  return {
+    orderId: order.orderId,
+    trader: order.trader,
+    orderType: order.orderType,
+    tokenId: BigInt(order.tokenId),
+    amount: BigInt(order.amount),
+    pricePerUnit: BigInt(order.pricePerUnit),
+    nonce: BigInt(order.nonce),
+    deadline: BigInt(order.deadline),
   };
 }

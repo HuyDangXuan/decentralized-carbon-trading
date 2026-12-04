@@ -4,6 +4,7 @@
  */
 
 import type { Metadata } from "next";
+import { AppHeader } from "@/components/AppHeader";
 import { Web3Provider } from "@/web3/provider";
 import "./globals.css";
 
@@ -30,7 +31,10 @@ export default function RootLayout({
   return (
     <html lang="vi">
       <body>
-        <Web3Provider>{children}</Web3Provider>
+        <Web3Provider>
+          <AppHeader />
+          {children}
+        </Web3Provider>
       </body>
     </html>
   );

@@ -3,9 +3,9 @@
  * Custom hooks tương tác với CarbonCredit1155.sol thông qua Wagmi/Viem.
  *
  * Cung cấp:
- *   - Đọc: balanceOf, uri (metadata IPFS), totalSupply, totalRetired
- *   - Ghi: mintCarbonCredit, retireCarbonCredit, safeTransferFrom, setApprovalForAll
- *   - Event: lắng nghe TransferSingle, CarbonRetired
+ *   - Đọc: balanceOf, uri, getLotDetails, getTokenCID, getBufferPoolBalance, getMetadataIntegrityHash
+ *   - Ghi: mintProjectLot, retireCarbonCredit, safeTransferFrom, setApprovalForAll
+ *   - Event: lắng nghe TransferSingle, CarbonCreditsRetired
  */
 
 "use client";
@@ -20,8 +20,9 @@ import { parseAbi } from "viem";
 import { polygonAmoy } from "wagmi/chains";
 import { CARBON_CREDIT_1155_ABI, getContractAddresses, requireContractAddress } from "../contracts";
 
-const amoyLotAbi = parseAbi([
-  "function getLotDetails(uint256 tokenId) view returns ((address projectDeveloper, uint64 verificationTimestamp, uint32 vintageYear, uint128 totalIssued, uint128 circulatingSupply, uint128 bufferPoolAmount, uint64 totalRetired, uint16 bufferPoolBps, uint8 standardType, bool isActive, uint32 _reserved))",
+const legacyCarbonCreditAbi = parseAbi([
+  "function totalSupply(uint256) view returns (uint256)",
+  "function totalRetired(uint256) view returns (uint256)",
 ]);
 
 // ─────────────────────────────────────────────
@@ -65,12 +66,12 @@ export function useCreditURI(tokenId?: bigint, chainId?: number) {
   });
 }
 
-/** Read the lot tuple exported by the Amoy v2 contract. */
+/** Đọc thông tin chi tiết CarbonVintageLot từ CarbonCredit1155 (Amoy v2) */
 export function useAmoyCreditLot(tokenId?: bigint, chainId?: number) {
   return useReadContract({
     address: getContractAddress(chainId),
     chainId,
-    abi: amoyLotAbi,
+    abi: CARBON_CREDIT_1155_ABI,
     functionName: "getLotDetails",
     args: tokenId !== undefined ? [tokenId] : undefined,
     query: {
@@ -79,12 +80,13 @@ export function useAmoyCreditLot(tokenId?: bigint, chainId?: number) {
   });
 }
 
-/** Đọc tổng cung tín chỉ đã phát hành cho token ID */
-export function useCreditTotalSupply(tokenId?: bigint, chainId?: number) {
+/** Đọc trực tiếp IPFS CID của lô tín chỉ từ CarbonCredit1155 */
+export function useTokenCID(tokenId?: bigint, chainId?: number) {
   return useReadContract({
     address: getContractAddress(chainId),
+    chainId,
     abi: CARBON_CREDIT_1155_ABI,
-    functionName: "totalSupply",
+    functionName: "getTokenCID",
     args: tokenId !== undefined ? [tokenId] : undefined,
     query: {
       enabled: !!getContractAddress(chainId) && tokenId !== undefined,
@@ -92,12 +94,55 @@ export function useCreditTotalSupply(tokenId?: bigint, chainId?: number) {
   });
 }
 
-/** Đọc tổng tín chỉ đã tiêu hủy (retired) cho token ID */
+/** Đọc số dư Buffer Pool Vault của lô tín chỉ */
+export function useBufferPoolBalance(tokenId?: bigint, chainId?: number) {
+  return useReadContract({
+    address: getContractAddress(chainId),
+    chainId,
+    abi: CARBON_CREDIT_1155_ABI,
+    functionName: "getBufferPoolBalance",
+    args: tokenId !== undefined ? [tokenId] : undefined,
+    query: {
+      enabled: !!getContractAddress(chainId) && tokenId !== undefined,
+    },
+  });
+}
+
+/** Đọc mã băm SHA-256 metadata lưu on-chain */
+export function useMetadataIntegrityHash(tokenId?: bigint, chainId?: number) {
+  return useReadContract({
+    address: getContractAddress(chainId),
+    chainId,
+    abi: CARBON_CREDIT_1155_ABI,
+    functionName: "getMetadataIntegrityHash",
+    args: tokenId !== undefined ? [tokenId] : undefined,
+    query: {
+      enabled: !!getContractAddress(chainId) && tokenId !== undefined,
+    },
+  });
+}
+
+/** Đọc tổng cung tín chỉ đã phát hành cho token ID (fallback cho mạng legacy/Sepolia) */
+export function useCreditTotalSupply(tokenId?: bigint, chainId?: number) {
+  return useReadContract({
+    address: getContractAddress(chainId),
+    abi: legacyCarbonCreditAbi,
+    functionName: "totalSupply",
+    chainId,
+    args: tokenId !== undefined ? [tokenId] : undefined,
+    query: {
+      enabled: !!getContractAddress(chainId) && tokenId !== undefined,
+    },
+  });
+}
+
+/** Đọc tổng tín chỉ đã tiêu hủy (retired) cho token ID (fallback cho mạng legacy/Sepolia) */
 export function useCreditTotalRetired(tokenId?: bigint, chainId?: number) {
   return useReadContract({
     address: getContractAddress(chainId),
-    abi: CARBON_CREDIT_1155_ABI,
+    abi: legacyCarbonCreditAbi,
     functionName: "totalRetired",
+    chainId,
     args: tokenId !== undefined ? [tokenId] : undefined,
     query: {
       enabled: !!getContractAddress(chainId) && tokenId !== undefined,
@@ -115,6 +160,7 @@ export function useIsApprovedForAll(
     address: getContractAddress(chainId),
     abi: CARBON_CREDIT_1155_ABI,
     functionName: "isApprovedForAll",
+    chainId,
     args: account && operator ? [account, operator] : undefined,
     query: {
       enabled: !!getContractAddress(chainId) && !!account && !!operator,
@@ -126,19 +172,28 @@ export function useIsApprovedForAll(
 // WRITE HOOKS
 // ─────────────────────────────────────────────
 
-/** Hook ghi: Đúc tín chỉ mới (chỉ admin) */
-export function useMintCarbonCredit(chainId?: number) {
+/** Hook ghi: Đúc lô tín chỉ mới sau thẩm định VVB */
+export function useMintProjectLot(chainId?: number) {
   const { writeContract, data: txHash, isPending, error } = useWriteContract();
   const { isLoading: isConfirming, isSuccess } = useWaitForTransactionReceipt({
     hash: txHash,
   });
 
-  const mint = (to: `0x${string}`, tokenId: bigint, amount: bigint, ipfsURI: string) => {
+  const mint = (
+    to: `0x${string}`,
+    tokenId: bigint,
+    totalAmount: bigint,
+    vintageYear: number,
+    standardType: number,
+    bufferBps: number,
+    ipfsCID: string,
+    metadataHash: `0x${string}`,
+  ) => {
     writeContract({
       address: requireContractAddress(chainId, "carbonCredit1155"),
       abi: CARBON_CREDIT_1155_ABI,
-      functionName: "mintCarbonCredit",
-      args: [to, tokenId, amount, ipfsURI],
+      functionName: "mintProjectLot",
+      args: [to, tokenId, totalAmount, vintageYear, standardType, bufferBps, ipfsCID, metadataHash],
     });
   };
 
@@ -211,11 +266,12 @@ export function useSetApprovalForAll(chainId?: number) {
 // EVENT HOOKS
 // ─────────────────────────────────────────────
 
-/** Lắng nghe event CarbonRetired real-time (dùng cho dashboard ESG) */
+/** Lắng nghe event CarbonCreditsRetired real-time (dùng cho dashboard ESG) */
 export function useWatchCarbonRetiredEvents(
   onRetired: (log: {
-    burner: `0x${string}`;
-    id: bigint;
+    tokenId: bigint;
+    beneficiary: `0x${string}`;
+    operator: `0x${string}`;
     amount: bigint;
     reason: string;
   }) => void,
@@ -225,15 +281,21 @@ export function useWatchCarbonRetiredEvents(
     enabled: !!getContractAddress(chainId),
     address: getContractAddress(chainId),
     abi: CARBON_CREDIT_1155_ABI,
-    eventName: "CarbonRetired",
+    eventName: "CarbonCreditsRetired",
     onLogs: (logs) => {
       for (const log of logs) {
-        if (log.args.burner && log.args.id !== undefined && log.args.amount !== undefined) {
+        if (
+          log.args.tokenId !== undefined &&
+          log.args.beneficiary &&
+          log.args.operator &&
+          log.args.amount !== undefined
+        ) {
           onRetired({
-            burner: log.args.burner,
-            id: log.args.id,
+            tokenId: log.args.tokenId,
+            beneficiary: log.args.beneficiary,
+            operator: log.args.operator,
             amount: log.args.amount,
-            reason: log.args.reason ?? "",
+            reason: log.args.retirementReason ?? "",
           });
         }
       }

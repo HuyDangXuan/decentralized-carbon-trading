@@ -1,4 +1,4 @@
-// Imported from a compiled artifact; ORDER_TYPEHASH is also checked on-chain.
+// Auto-synced from contracts/abis/CarbonDoubleAuction.json (v2.1 — Sprint 3.1).
 export const CARBON_DOUBLE_AUCTION_ABI = [
   {
     "inputs": [
@@ -266,6 +266,27 @@ export const CARBON_DOUBLE_AUCTION_ABI = [
     "type": "error"
   },
   {
+    "inputs": [
+      {
+        "internalType": "bytes32",
+        "name": "orderId",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "address",
+        "name": "caller",
+        "type": "address"
+      },
+      {
+        "internalType": "address",
+        "name": "owner",
+        "type": "address"
+      }
+    ],
+    "name": "UnauthorizedOrderCancel",
+    "type": "error"
+  },
+  {
     "inputs": [],
     "name": "ZeroAddressNotAllowed",
     "type": "error"
@@ -273,6 +294,12 @@ export const CARBON_DOUBLE_AUCTION_ABI = [
   {
     "anonymous": false,
     "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "sessionId",
+        "type": "uint256"
+      },
       {
         "indexed": false,
         "internalType": "uint256",
@@ -394,6 +421,12 @@ export const CARBON_DOUBLE_AUCTION_ABI = [
     "inputs": [
       {
         "indexed": true,
+        "internalType": "uint256",
+        "name": "sessionId",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
         "internalType": "bytes32",
         "name": "tradeHash",
         "type": "bytes32"
@@ -405,7 +438,7 @@ export const CARBON_DOUBLE_AUCTION_ABI = [
         "type": "bytes32"
       },
       {
-        "indexed": true,
+        "indexed": false,
         "internalType": "bytes32",
         "name": "askOrderId",
         "type": "bytes32"
@@ -448,6 +481,43 @@ export const CARBON_DOUBLE_AUCTION_ABI = [
       }
     ],
     "name": "TradeSettled",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "sessionId",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "index",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
+        "internalType": "bytes32",
+        "name": "bidOrderId",
+        "type": "bytes32"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes32",
+        "name": "askOrderId",
+        "type": "bytes32"
+      },
+      {
+        "indexed": false,
+        "internalType": "bytes",
+        "name": "reason",
+        "type": "bytes"
+      }
+    ],
+    "name": "TradeSettlementFailed",
     "type": "event"
   },
   {
@@ -510,6 +580,11 @@ export const CARBON_DOUBLE_AUCTION_ABI = [
   },
   {
     "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "sessionId",
+        "type": "uint256"
+      },
       {
         "components": [
           {
@@ -640,9 +715,56 @@ export const CARBON_DOUBLE_AUCTION_ABI = [
   {
     "inputs": [
       {
-        "internalType": "bytes32",
-        "name": "orderId",
-        "type": "bytes32"
+        "components": [
+          {
+            "internalType": "bytes32",
+            "name": "orderId",
+            "type": "bytes32"
+          },
+          {
+            "internalType": "address",
+            "name": "trader",
+            "type": "address"
+          },
+          {
+            "internalType": "uint8",
+            "name": "orderType",
+            "type": "uint8"
+          },
+          {
+            "internalType": "uint256",
+            "name": "tokenId",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint128",
+            "name": "amount",
+            "type": "uint128"
+          },
+          {
+            "internalType": "uint128",
+            "name": "pricePerUnit",
+            "type": "uint128"
+          },
+          {
+            "internalType": "uint256",
+            "name": "nonce",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint256",
+            "name": "deadline",
+            "type": "uint256"
+          }
+        ],
+        "internalType": "struct CarbonDoubleAuction.Order",
+        "name": "order",
+        "type": "tuple"
+      },
+      {
+        "internalType": "bytes",
+        "name": "signature",
+        "type": "bytes"
       }
     ],
     "name": "cancelOrder",
@@ -727,6 +849,11 @@ export const CARBON_DOUBLE_AUCTION_ABI = [
   },
   {
     "inputs": [
+      {
+        "internalType": "uint256",
+        "name": "sessionId",
+        "type": "uint256"
+      },
       {
         "components": [
           {
@@ -1069,6 +1196,11 @@ export const CARBON_DOUBLE_AUCTION_ABI = [
   {
     "inputs": [
       {
+        "internalType": "uint256",
+        "name": "sessionId",
+        "type": "uint256"
+      },
+      {
         "components": [
           {
             "components": [
@@ -1254,4 +1386,5 @@ export const CARBON_DOUBLE_AUCTION_ABI = [
     "type": "function"
   }
 ] as const;
+export const AUCTION_ABI_READY = true;
 export const AUCTION_NONCE_FUNCTION = "userNonces";

@@ -11,7 +11,8 @@ import { createConfig, fallback, http, injected } from "wagmi";
 import { polygonAmoy, sepolia } from "wagmi/chains";
 
 const amoyRpcUrl = "https://polygon-amoy.gateway.tenderly.co";
-const amoyRpcUrls = [amoyRpcUrl, ...polygonAmoy.rpcUrls.default.http] as const;
+const amoyPublicNodeRpcUrl = "https://polygon-amoy-bor-rpc.publicnode.com";
+const amoyRpcUrls = [amoyRpcUrl, amoyPublicNodeRpcUrl, ...polygonAmoy.rpcUrls.default.http] as const;
 const amoy = {
   ...polygonAmoy,
   rpcUrls: { default: { http: amoyRpcUrls } },
