@@ -47,12 +47,13 @@
 2. **Cấu hình Địa chỉ Contract trong `.env.local` Frontend:**
    ```env
    NEXT_PUBLIC_CHAIN_ID=80002
-   NEXT_PUBLIC_RPC_URL=https://poly-amoy-testnet.api.pocket.network
+   NEXT_PUBLIC_AMOY_RPC_URL=https://poly-amoy-testnet.api.pocket.network
    NEXT_PUBLIC_MOCK_USDC_ADDRESS=0xe35681b0882d533458d22B344268642136ebD813
-   NEXT_PUBLIC_AMOY_CARBON_CREDIT_ADDRESS=0x851978601b47a61B8aF3bcC1707B689Fbc977697
-   NEXT_PUBLIC_AMOY_AUCTION_ADDRESS=0x45A7A90b137db756B5d9a3F9425754CcF15f5e56
+   NEXT_PUBLIC_CARBON_CREDIT_ADDRESS=0x851978601b47a61B8aF3bcC1707B689Fbc977697
+   NEXT_PUBLIC_CARBON_AUCTION_ADDRESS=0x45A7A90b137db756B5d9a3F9425754CcF15f5e56
    NEXT_PUBLIC_AMOY_EVCC_FAUCET_ADDRESS=0xcD5D000E52Ab50EbDC57Ea3356fC0A172d55F7ED
    ```
+   > ⚠️ **Lưu ý quan trọng:** Phải xóa hoặc cập nhật cả biến `NEXT_PUBLIC_CARBON_AUCTION_ADDRESS` (và `NEXT_PUBLIC_AMOY_AUCTION_ADDRESS` nếu có) trên `.env.local` và **Vercel Environment Variables** sang địa chỉ v2.1 mới (`0x45A7...5e56`) để tránh DApp trỏ nhầm về hợp đồng v2.0 cũ.
 3. **EIP-712 Domain Separator Frontend (cập nhật `verifyingContract` sang v2.1):**
    ```javascript
    const domain = {
