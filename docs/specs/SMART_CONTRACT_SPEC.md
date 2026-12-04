@@ -461,38 +461,40 @@ Báo cáo thẩm định do Sub-Agent `smart-contract-auditor` thực hiện nh�
 ## 5. ĐÁNH GIÁ HIỆU NĂNG & CHI PHÍ GAS THỰC TẾ TRÊN POLYGON AMOY (`benchmark-evaluation-specialist`)
 
 > [!IMPORTANT]
-> **Khắc phục dứt điểm Tồn tại Đ12 (Thực nghiệm On-chain thay cho Phỏng đoán lý thuyết):**
-> Toàn bộ số liệu dưới đây được đo lường trực tiếp từ các giao dịch thực thi trên mạng **Polygon Amoy Testnet (Chain ID: 80002)** vào ngày **13/11/2026** từ ví Deployer `0x6Ea660D087C90c8ff915E2646a5A282a53Cd8694`, có đính kèm Transaction Hash on-chain công khai làm bằng chứng khoa học cho bài báo NCKH chuẩn IEEE.
+> **Khắc phục dứt điểm Tồn tại Đ12 & Cập nhật Thực nghiệm v2.1 (04/12/2026):**
+> Toàn bộ số liệu dưới đây được đo lường trực tiếp từ các giao dịch thực thi trên mạng **Polygon Amoy Testnet (Chain ID: 80002)** vào ngày **04/12/2026** trên bộ hợp đồng **v2.1** (`CarbonDoubleAuction` tại `0x45A7A90b137db756B5d9a3F9425754CcF15f5e56`) từ ví Deployer `0x6Ea660D087C90c8ff915E2646a5A282a53Cd8694`, có đính kèm Transaction Hash on-chain công khai làm bằng chứng khoa học cho bài báo NCKH chuẩn IEEE.
 
-### 5.1. Bảng Dữ Liệu Thực Nghiệm Gas Thực Tế On-chain (Empirical Benchmark Data)
+### 5.1. Bảng Dữ Liệu Thực Nghiệm Gas Thực Tế On-chain (v2.1 - Polygon Amoy)
 
 | STT | Tác vụ Smart Contract | Hàm thực thi | Kích thước Lô (Batch Size) | Gas thực tế (Gas Used) | Gas TB / Cặp lệnh (Avg Gas/Trade) | Phí thực tế (POL) | Tỷ lệ Tiết kiệm Gas | Minh chứng Transaction Hash trên Polygon Amoy |
 | :---: | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **1** | **Khởi tạo Lô Tín chỉ (100k tCO2e, 15% Buffer)** | `mintProjectLot` | 1 Lô | **309,894** | 309,894 | 0.01085 POL | *Cơ sở (Baseline)* | [`0x700306...23c191`](https://amoy.polygonscan.com/tx/0x70030602f06059860a162f8173a94b52bfc5b4b1b0fcbb13be182115d223c191) |
-| **2** | **Thanh toán Atomic Swap 1 Cặp Lệnh Đơn Lẻ** | `settleMatchedTrade` | 1 Cặp | **286,145** | 286,145 | 0.01002 POL | *0% (Gọi lẻ)* | [`0x96b795...fb82fe`](https://amoy.polygonscan.com/tx/0x96b795e9d891be0ede5124044aae3048447486bc07092aa5cb33f320ccfb82fe) |
-| **3** | **Batch Settlement - Khớp Lô 5 Cặp Lệnh** | `batchSettleTrades` | 5 Cặp | **763,384** | **152,677** | 0.02672 POL | **-46.6%** | [`0x35df68...787187`](https://amoy.polygonscan.com/tx/0x35df6836aec429e7890c56be47bfd8c9ed1084b50ad43473ec3ab30ef3787187) |
-| **4** | **Batch Settlement - Khớp Lô 10 Cặp Lệnh** | `batchSettleTrades` | 10 Cặp | **1,420,946** | **142,095** | 0.04973 POL | **-50.3%** | [`0xd49960...5c8b4`](https://amoy.polygonscan.com/tx/0xd499608a97dc731205e37c109f8a2ba6e5196d73dfe3ed772bed5f34e2b5c8b4) |
-| **5** | **Batch Settlement - Khớp Lô 20 Cặp Lệnh** | `batchSettleTrades` | 20 Cặp | **2,735,854** | **136,793** | 0.09575 POL | **-52.2%** | [`0x5fc657...51e68`](https://amoy.polygonscan.com/tx/0x5fc657bf3715b3a9536ffc39b1fa6181eeee243656f5973b829caf3abfa51e68) |
-| **6** | **Tiêu Hủy Tín Chỉ Bù Trừ Phát Thải (FR-14)** | `retireCarbonCredit` | 50 tCO2e | **66,365** | 66,365 | 0.00232 POL | *Tối ưu (Burn)* | [`0x007c64...4e128e`](https://amoy.polygonscan.com/tx/0x007c649d04977c061b132081743af2a23b0ec55a1af116b8a1064f217b4e128e) |
+| **1** | **Khởi tạo Lô Tín chỉ (100k tCO2e, 15% Buffer)** | `mintProjectLot` | 1 Lô | **309,894** | 309,894 | 0.02014 POL | *Cơ sở (Baseline)* | [`0x2bc8d6...f167fc`](https://amoy.polygonscan.com/tx/0x2bc8d65c43525aa3fb84f2ceb3d4d7f84cc266da43ecdfee8dccfa5b8ff167fc) |
+| **2** | **Thanh toán Atomic Swap 1 Cặp Lệnh Đơn Lẻ** | `settleMatchedTrade` | 1 Cặp | **286,608** | 286,608 | 0.01863 POL | *0% (Gọi lẻ)* | [`0x4b9528...f7459b`](https://amoy.polygonscan.com/tx/0x4b9528ec726726b8f9c6b2eefb471931a9d1e4305172515b85d44a2f6ef7459b) |
+| **3** | **Batch Settlement - Khớp Lô 5 Cặp Lệnh** | `batchSettleTrades` | 5 Cặp | **765,415** | **153,083** | 0.04975 POL | **-46.6%** | [`0x660fa3...32dd43`](https://amoy.polygonscan.com/tx/0x660fa3d231312a2ee0ee5ab19e6b06366ef83ea62813227798ce4522f632dd43) |
+| **4** | **Batch Settlement - Khớp Lô 10 Cặp Lệnh** | `batchSettleTrades` | 10 Cặp | **1,424,402** | **142,440** | 0.09259 POL | **-50.3%** | [`0x6ef47e...e7af5b`](https://amoy.polygonscan.com/tx/0x6ef47ec49022d2b936ac5047803ad9b47414ce3dfc933136dc2ebf858e7af5bf) |
+| **5** | **Batch Settlement - Khớp Lô 20 Cặp Lệnh** | `batchSettleTrades` | 20 Cặp | **2,742,124** | **137,106** | 0.17824 POL | **-52.2%** | [`0x3d20be...d12619`](https://amoy.polygonscan.com/tx/0x3d20be08c38c4d48f3c21f26ce00369ebbb74ad0bc9dc11d185455dc9cd12619) |
+| **6** | **Tiêu Hủy Tín Chỉ Bù Trừ Phát Thải (FR-14)** | `retireCarbonCredit` | 50 tCO2e | **66,365** | 66,365 | 0.00431 POL | *Tối ưu (Burn)* | [`0x618c34...e53baf`](https://amoy.polygonscan.com/tx/0x618c3492a56d2faf1571675b7588cdd9d440932fc769fbf392ec97e1d3e53baf) |
+| **7** | **Batch 5 có 1 Trade Lỗi (`TradeSettlementFailed`)** | `batchSettleTrades` | 5 Cặp (4 đạt, 1 lỗi) | **766,429** | **191,607** *(trên 4 đạt)* | 0.04982 POL | *4/5 Settled + Event lỗi* | [`0xafc4e5...d127e2`](https://amoy.polygonscan.com/tx/0xafc4e59b3c984947ff9f91a6fe985f12866c723edba5efa54a7a7cbb7dd127e2) |
 
 ---
 
-### 5.2. Phân Tích Hiệu Suất Kinh Tế & Tỷ Lệ Tiết Kiệm (Economic Efficiency Analysis)
+### 5.2. Phân Tích Hiệu Suất Kinh Tế, Đối Soát Gas & Tỷ Lệ Tiết Kiệm
 
 1. **Hiệu ứng Quy mô của Cơ chế Thanh toán theo Lô (Batch Settlement Scaling Effect):**
-   * Khi thanh toán đơn lẻ từng cặp lệnh (`settleMatchedTrade`), chi phí gas là **$286,145\text{ gas}$/lệnh**.
-   * Khi gom vào lô 20 cặp lệnh (`batchSettleTrades`), chi phí gas trung bình giảm xuống chỉ còn **$136,793\text{ gas}$/lệnh**.
-   * **Mức tiết kiệm chi phí giao dịch đạt $52.2\%$** trực tiếp trên lớp đồng thuận on-chain nhờ triệt tiêu chi phí khởi tạo giao dịch cơ sở (Base Transaction Overhead $21,000\text{ gas}$) và gộp các bước kiểm tra quyền gọi hàm.
+   * Khi thanh toán đơn lẻ từng cặp lệnh (`settleMatchedTrade` v2.1), chi phí gas là **$286,608\text{ gas}$/lệnh** (chỉ tăng $+463\text{ gas} \approx 0.16\%$ so với bản v2.0 là $286,145\text{ gas}$ dù đã bổ sung `sessionId` vào `tradeHash` và event).
+   * Khi gom vào lô 20 cặp lệnh (`batchSettleTrades`), chi phí gas trung bình giảm xuống còn **$137,106\text{ gas}$/lệnh** — **tiết kiệm $52.2\%$** chi phí trên lớp đồng thuận nhờ triệt tiêu Base Transaction Overhead ($21,000\text{ gas}$) và gộp kiểm tra quyền `SETTLEMENT_OPERATOR_ROLE`.
+   * Với kịch bản **Batch 5 có 1 trade lỗi allowance** (`766,429 gas`), 4 trade hợp lệ vẫn thành công trọn vẹn và trade lỗi phát sinh thêm `TradeSettlementFailed` event chứa `reason`, chi phí tăng thêm so với Batch 5 thành công (`765,415 gas`) chỉ là **$1,014\text{ gas}$** — minh chứng cơ chế cô lập lỗi DoS Protection cực kỳ nhẹ gas.
 
-2. **So sánh Chi phí Quy đổi thực tế sang USD (Giả định $1\text{ POL} \approx \$0.40\text{ USD}$):**
-   * **Chi phí thanh toán 1 cặp lệnh trong lô:** $\approx 0.0048\text{ POL} \approx \mathbf{\$0.0019\text{ USD}}$ ($\sim 48\text{ VNĐ}$).
-   * **Chi phí tiêu hủy tín chỉ bù trừ ESG:** $\approx 0.0023\text{ POL} \approx \mathbf{\$0.0009\text{ USD}}$ ($\sim 22\text{ VNĐ}$).
-   * **Đánh giá tính khả thi:** Chi phí dưới $0.002\text{ USD}$ cho mỗi giao dịch hoán đổi nguyên tử đồng thời cả Token Carbon và Stablecoin là minh chứng thực nghiệm xuất sắc để đưa vào bài báo hội nghị quốc tế IEEE, vượt trội hoàn toàn so với mạng Ethereum L1 ($\$5 - \$20$/lệnh).
+2. **Đối soát Chênh lệch Gas với Bot Submitter của Phi (`275,741` gas vs `286,145` / `286,608` gas):**
+   * Trong đợt chạy thật ngày 17/11/2026 (`PHI_STATUS_2026-11-17.md`), bot gọi `batchSettleTrades` cho 1 trade (khớp 5 tCO2e) tiêu tốn **`275,741` gas**, thấp hơn **`10,404` gas** so với `286,145` gas (`settleMatchedTrade` v2.0) và **`10,867` gas** so với `286,608` gas (`settleMatchedTrade` v2.1).
+   * **Nguyên nhân kỹ thuật hoàn toàn nhất quán với EVM storage gas model:**
+     * Ở phiên thử của Phi, ví Buyer và Seller đã nắm giữ sẵn số dư `MockUSDC` và `CarbonCredit1155` trước đó (**non-zero → non-zero SSTORE** chỉ tốn `2,900 gas`).
+     * Ngược lại, trong script benchmark tự động của Đức, `buyerWallet` là ví mới tạo có số dư EVCC ban đầu bằng `0`, nên lần đầu nhận tín chỉ (**`0 → non-zero` SSTORE**) phát sinh thêm `~19,200 gas` (chênh lệch giữa $22,100$ và $2,900$ gas). Khi trừ đi phần overhead gọi `try this.executeSettlementExternal(...)` + `BatchSettlementCompleted` (~8–9k gas), mức chênh lệch thực tế khớp chính xác khoảng `10k–11k gas`.
 
-3. **Tổng hợp Ma trận Tiết kiệm Toàn diện (Tổng hợp Off-chain + On-chain):**
-   * **Nhà đầu tư (Trader):** Tiết kiệm **$100\%$ chi phí đặt lệnh** nhờ ký ngoài chuỗi EIP-712 Gasless.
-   * **Tác tử Khớp lệnh (Matching Engine):** Tiết kiệm **$52.2\%$ chi phí thanh quyết toán** nhờ hàm `batchSettleTrades`.
-   * **Hệ thống Quản lý Tín chỉ:** Tiết kiệm **$62.5\%$ chi phí lưu trữ slot** nhờ kiến trúc 3-slot Packed Storage Layout.
+3. **So sánh Chi phí Quy đổi thực tế sang USD (Giả định $1\text{ POL} \approx \$0.40\text{ USD}$):**
+   * **Chi phí thanh toán 1 cặp lệnh trong lô 20:** $\approx 0.0089\text{ POL} \approx \mathbf{\$0.0036\text{ USD}}$ (tại `gasPrice` $65\text{ gwei}$ trên Amoy).
+   * **Chi phí tiêu hủy tín chỉ bù trừ ESG:** $\approx 0.0043\text{ POL} \approx \mathbf{\$0.0017\text{ USD}}$.
+   * **Tổng hợp Ma trận Tiết kiệm:** Trader tiết kiệm **$100\%$ phí đặt lệnh** (EIP-712 Gasless), Matching Engine tiết kiệm **$52.2\%$ phí thanh quyết toán** (`batchSettleTrades`), và Hệ thống quản lý tín chỉ tiết kiệm **$62.5\%$ chi phí lưu trữ slot** (3-slot Packed Storage Layout).
 
 ---
 

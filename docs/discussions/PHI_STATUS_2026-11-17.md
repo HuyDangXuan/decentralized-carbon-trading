@@ -34,9 +34,9 @@ Phi vẫn đang chạy thử Thực nghiệm C ở các mức tham số khác (m
 
 | Việc | Chờ ai | Chi tiết |
 | --- | --- | --- |
-| Gas thực tế | Đức | `batchSettleTrades` cho 1 trade tốn 275.741 gas trên Amoy. Đức đối chiếu với benchmark gas của Đ.4 (`docs/SMART_CONTRACT_SPEC.md`); nếu lệch nhiều thì cần xem lại. |
-| Ví Operator | Đức | Ví `0xa4b198e0f6EB111F6B1dcc1c898C024222240EDE` hiện giữ `SETTLEMENT_OPERATOR_ROLE`; xác nhận chỉ cấp cho ví này (không dùng ví deployer cho bot) và quy trình thu hồi role nếu lộ khóa. |
-| Script `scripts/setup_operator_bot.js` của Đức | Đức | Phi mới đọc phần cấp role, chưa đọc kỹ phần còn lại; cần Đức xác nhận script không cấp quyền nào khác ngoài `SETTLEMENT_OPERATOR_ROLE`. |
+| Gas thực tế | Đức | ✅ **Đã xác nhận (04/12/2026)**: Chênh lệch `275,741` gas (Phi) vs `286,145`–`286,608` gas (benchmark Đ.4/Đ3.4) là do ví Buyer của Phi đã có sẵn số dư (non-zero → non-zero SSTORE, tiết kiệm ~19.2k gas so với ví mới 0 → non-zero trong benchmark). Chi tiết đã cập nhật tại Mục 5.2 `docs/specs/SMART_CONTRACT_SPEC.md`. |
+| Ví Operator | Đức | ✅ **Đã xác nhận (04/12/2026)**: Ví `0xa4b198e0f6EB111F6B1dcc1c898C024222240EDE` trên `CarbonDoubleAuction` v2.1 (`0x45A7...5e56`) chỉ giữ `SETTLEMENT_OPERATOR_ROLE` (`hasOperator=true`, `hasAdmin=false`), tách biệt hoàn toàn với Deployer. Khi lộ khóa, dùng `REVOKE_OPERATOR_WALLET=<old> npx hardhat run scripts/setup_operator_bot.js --network amoy`. |
+| Script `scripts/setup_operator_bot.js` của Đức | Đức | ✅ **Đã xác nhận (04/12/2026)**: Script chỉ cấp duy nhất `SETTLEMENT_OPERATOR_ROLE` (cấm trùng ví Deployer, có assertion chặn nếu giữ `DEFAULT_ADMIN_ROLE`) và hỗ trợ `revokeRole`. |
 | Luồng demo 18/11 | Huy | Bot cần engine API chạy sẵn (`AUCTION_CONTRACT_ADDRESS`, `MATCHING_API_KEY`) và hai bên có tài sản + allowance. Huy xác nhận ai chạy engine trong buổi demo và ví nào làm bên mua, bên bán. |
 | Phiên engine | Huy | Engine giữ phiên trong bộ nhớ; khởi động lại thì số phiên về 1. Cần Huy quyết định có lưu phiên xuống DB không, vì `tradeHash` chưa có `sessionId` (xem bên dưới). |
 

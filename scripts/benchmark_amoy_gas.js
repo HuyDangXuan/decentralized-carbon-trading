@@ -16,7 +16,7 @@ async function main() {
 
   const MOCK_USDC_ADDR = "0xe35681b0882d533458d22B344268642136ebD813";
   const CARBON_CREDIT_ADDR = "0x851978601b47a61B8aF3bcC1707B689Fbc977697";
-  const AUCTION_ADDR = "0x6Ee8284848Cf08527175a321fF4B5C5b7e61c46f";
+  const AUCTION_ADDR = "0x45A7A90b137db756B5d9a3F9425754CcF15f5e56"; // v2.1
 
   const mockUSDC = await ethers.getContractAt("MockUSDC", MOCK_USDC_ADDR, deployer);
   const carbonCredit = await ethers.getContractAt("CarbonCredit1155", CARBON_CREDIT_ADDR, deployer);
@@ -187,8 +187,8 @@ async function main() {
   console.log("📊 BENCHMARK 2: Thanh Toán 1 Cặp Lệnh Đơn Lẻ (settleMatchedTrade)");
   console.log("===============================================================================");
   const singleTrade = await createSignedMatchedTrade(101);
-  console.log("   Đang gửi transaction settleMatchedTrade on-chain...");
-  const singleTx = await carbonAuction.settleMatchedTrade(singleTrade, await getGasOverrides());
+  console.log("   Đang gửi transaction settleMatchedTrade (sessionId=1) on-chain...");
+  const singleTx = await carbonAuction.settleMatchedTrade(1n, singleTrade, await getGasOverrides());
   console.log("   Đang đợi xác nhận trên Amoy...");
   const singleReceipt = await singleTx.wait();
   const singleGas = Number(singleReceipt.gasUsed);
@@ -217,8 +217,8 @@ async function main() {
   for (let i = 0; i < 5; i++) {
     batch5.push(await createSignedMatchedTrade(500 + i));
   }
-  console.log("   Đang gửi transaction batch 5 cặp lệnh on-chain...");
-  const batch5Tx = await carbonAuction.batchSettleTrades(batch5, await getGasOverrides());
+  console.log("   Đang gửi transaction batch 5 cặp lệnh (sessionId=2) on-chain...");
+  const batch5Tx = await carbonAuction.batchSettleTrades(2n, batch5, await getGasOverrides());
   console.log("   Đang đợi xác nhận trên Amoy...");
   const batch5Receipt = await batch5Tx.wait();
   const batch5Gas = Number(batch5Receipt.gasUsed);
@@ -250,8 +250,8 @@ async function main() {
   for (let i = 0; i < 10; i++) {
     batch10.push(await createSignedMatchedTrade(1000 + i));
   }
-  console.log("   Đang gửi transaction batch 10 cặp lệnh on-chain...");
-  const batch10Tx = await carbonAuction.batchSettleTrades(batch10, await getGasOverrides());
+  console.log("   Đang gửi transaction batch 10 cặp lệnh (sessionId=3) on-chain...");
+  const batch10Tx = await carbonAuction.batchSettleTrades(3n, batch10, await getGasOverrides());
   console.log("   Đang đợi xác nhận trên Amoy...");
   const batch10Receipt = await batch10Tx.wait();
   const batch10Gas = Number(batch10Receipt.gasUsed);
@@ -283,8 +283,8 @@ async function main() {
   for (let i = 0; i < 20; i++) {
     batch20.push(await createSignedMatchedTrade(2000 + i));
   }
-  console.log("   Đang gửi transaction batch 20 cặp lệnh on-chain...");
-  const batch20Tx = await carbonAuction.batchSettleTrades(batch20, await getGasOverrides());
+  console.log("   Đang gửi transaction batch 20 cặp lệnh (sessionId=4) on-chain...");
+  const batch20Tx = await carbonAuction.batchSettleTrades(4n, batch20, await getGasOverrides());
   console.log("   Đang đợi xác nhận trên Amoy...");
   const batch20Receipt = await batch20Tx.wait();
   const batch20Gas = Number(batch20Receipt.gasUsed);
@@ -335,6 +335,71 @@ async function main() {
     costPOL: retireCostPOL,
     avgGasPerTrade: retireGas,
     savingsPercent: "N/A",
+  });
+
+  // =========================================================================
+  // BENCHMARK 7: BATCH 5 CÓ 1 TRADE LỖI ALLOWANCE (TradeSettlementFailed)
+  // =========================================================================
+  console.log("\n===============================================================================");
+  console.log("📊 BENCHMARK 7: Batch 5 có 1 Trade Lỗi Allowance (TradeSettlementFailed)");
+  console.log("===============================================================================");
+  const unapprovedBuyer = ethers.Wallet.createRandom().connect(ethers.provider);
+  const blockNow = await ethers.provider.getBlock("latest");
+  const badDeadline = blockNow.timestamp + 3600 * 24;
+  const badBidOrder = {
+    orderId: ethers.keccak256(ethers.toUtf8Bytes(`BAD_BID_${Date.now()}`)),
+    trader: unapprovedBuyer.address,
+    orderType: 0,
+    tokenId: tokenId,
+    amount: 10n,
+    pricePerUnit: 12_000_000n,
+    nonce: 0,
+    deadline: badDeadline,
+  };
+  const badAskOrder = {
+    orderId: ethers.keccak256(ethers.toUtf8Bytes(`BAD_ASK_${Date.now()}`)),
+    trader: sellerWallet.address,
+    orderType: 1,
+    tokenId: tokenId,
+    amount: 10n,
+    pricePerUnit: 10_000_000n,
+    nonce: 0,
+    deadline: badDeadline,
+  };
+  const badTrade = {
+    bidOrder: badBidOrder,
+    askOrder: badAskOrder,
+    bidSignature: await unapprovedBuyer.signTypedData(domain, types, badBidOrder),
+    askSignature: await sellerWallet.signTypedData(domain, types, badAskOrder),
+    matchAmount: 10n,
+    clearingPrice: 11_000_000n,
+  };
+
+  const batchWithFail = [
+    await createSignedMatchedTrade(7001),
+    await createSignedMatchedTrade(7002),
+    badTrade, // Trade lỗi ở index 2
+    await createSignedMatchedTrade(7003),
+    await createSignedMatchedTrade(7004),
+  ];
+
+  console.log("   Đang gửi transaction batch 5 cặp (4 hợp lệ, 1 lỗi allowance, sessionId=5)...");
+  const failBatchTx = await carbonAuction.batchSettleTrades(5n, batchWithFail, await getGasOverrides());
+  const failBatchReceipt = await failBatchTx.wait();
+  const failBatchGas = Number(failBatchReceipt.gasUsed);
+  const failBatchCostPOL = ethers.formatEther(failBatchReceipt.gasUsed * failBatchReceipt.gasPrice);
+  console.log(`   ✅ Thành công (4/5 settled, 1/5 emit TradeSettlementFailed)!`);
+  console.log(`   - Transaction Hash: ${failBatchReceipt.hash}`);
+  console.log(`   - Tổng gas tiêu thụ: ${failBatchGas.toLocaleString()} gas`);
+  console.log(`   - Phí thực tế:      ${failBatchCostPOL} POL`);
+
+  benchmarkResults.push({
+    action: "Batch 5 có 1 Trade lỗi (TradeSettlementFailed)",
+    txHash: failBatchReceipt.hash,
+    gasUsed: failBatchGas,
+    costPOL: failBatchCostPOL,
+    avgGasPerTrade: Math.round(failBatchGas / 4),
+    savingsPercent: "4/5 Settled + 1 Failed Event",
   });
 
   // Lưu file kết quả JSON

@@ -20,7 +20,7 @@ Trong Giai đoạn 2, quá trình kiểm toán nội bộ ([`docs/specs/THREAT_M
 
 #### 🔲 Task Đ3.1: Vá 3 lỗi kỹ thuật & bảo mật trong `CarbonDoubleAuction.sol` (Nâng cấp v2.1)
 * **Hạn chót:** **06/12/2026**
-* **Trạng thái:** `- [ ] Chưa bắt đầu`
+* **Trạng thái:** `- [x] Đã hoàn thành (04/12/2026 - Commit a9649da)`
 * **Tệp chỉnh sửa:** `contracts/CarbonDoubleAuction.sol`
 * **Chi tiết kỹ thuật bắt buộc phải sửa:**
   1. **Fix lỗi `cancelOrder` không kiểm tra người gọi (dòng 377–380 hiện tại):**
@@ -94,7 +94,7 @@ Trong Giai đoạn 2, quá trình kiểm toán nội bộ ([`docs/specs/THREAT_M
 
 #### 🔲 Task Đ3.2: Bổ sung Hardhat Test Suite cho v2.1 & Tách quyền Operator
 * **Hạn chót:** **07/12/2026**
-* **Trạng thái:** `- [ ] Chưa bắt đầu`
+* **Trạng thái:** `- [x] Đã hoàn thành (04/12/2026 - 22/22 tests PASS, Commit 9282bd5)`
 * **Tệp chỉnh sửa:** `test/CarbonTrading.test.js`, `scripts/deploy_contracts.js`, `scripts/setup_operator_bot.js`
 * **Mô tả công việc:**
   1. **Viết thêm các test case bắt buộc trong `test/CarbonTrading.test.js`:**
@@ -113,7 +113,7 @@ Trong Giai đoạn 2, quá trình kiểm toán nội bộ ([`docs/specs/THREAT_M
 
 #### 🔲 Task Đ3.3: Redeploy `CarbonDoubleAuction` v2.1 lên Polygon Amoy, Verify & Xuất Full ABI
 * **Hạn chót:** **07/12/2026** *(Cột mốc chặn đường cho Phi & Thắng)*
-* **Trạng thái:** `- [ ] Chưa bắt đầu`
+* **Trạng thái:** `- [x] Đã hoàn thành (04/12/2026 - Redeploy v2.1 0x45A7...5e56, Verified PolygonScan, Export Full ABI, Commit df7e936)`
 * **Tệp tạo/cập nhật:** `scripts/deploy_auction_v2_1.js` (tạo mới), `contracts/abis/CarbonDoubleAuction.json`, `contracts/abis/CarbonCredit1155.json`, `contracts/abis/MockUSDC.json`, `contracts/abis/EvccFaucet.json`, `contracts/abis/index.ts`, `docs/integration/DEPLOYED_ADDRESSES.md`
 * **Mô tả công việc:**
   1. Giữ nguyên 3 hợp đồng đã ổn định trên Polygon Amoy (`MockUSDC`: `0xe35681b0882d533458d22B344268642136ebD813`, `CarbonCredit1155`: `0x851978601b47a61B8aF3bcC1707B689Fbc977697`, `EvccFaucet`: `0xcD5D000E52Ab50EbDC57Ea3356fC0A172d55F7ED`) để không mất trạng thái Lô #101 và lịch sử Faucet, **chỉ deploy mới hợp đồng `CarbonDoubleAuction` v2.1** trỏ vào `CarbonCredit1155` và `MockUSDC` hiện tại.
@@ -133,7 +133,7 @@ Trong Giai đoạn 2, quá trình kiểm toán nội bộ ([`docs/specs/THREAT_M
 
 #### 🔲 Task Đ3.4: Benchmark Gas v2.1 Thực tế trên Amoy & Cập nhật Spec
 * **Hạn chót:** **09/12/2026**
-* **Trạng thái:** `- [ ] Chưa bắt đầu`
+* **Trạng thái:** `- [x] Đã hoàn thành (04/12/2026 - Benchmark 7 kịch bản v2.1 trên Amoy & đối soát Spec)`
 * **Tệp chỉnh sửa:** `scripts/benchmark_amoy_gas.js`, `docs/BENCHMARK_RESULTS_AMOY.json`, `docs/specs/SMART_CONTRACT_SPEC.md`
 * **Mô tả công việc:**
   1. Cập nhật `scripts/benchmark_amoy_gas.js` gọi đúng chữ ký hàm mới (`batchSettleTrades(sessionId, trades)`).
@@ -150,9 +150,13 @@ Trong Giai đoạn 2, quá trình kiểm toán nội bộ ([`docs/specs/THREAT_M
 ### NHẬT KÝ & GHI CHÚ CÁ NHÂN CỦA ĐỨC (SPRINT 3.1)
 
 ```markdown
-- Ngày ...:
-  - Tiến độ:
-  - Địa chỉ CarbonDoubleAuction v2.1 trên Amoy:
+- Ngày 04/12/2026:
+  - Tiến độ: Hoàn thành 100% cả 4 task Đ3.1 – Đ3.4 của Sprint 3.1 (22/22 Hardhat tests PASS).
+  - Địa chỉ CarbonDoubleAuction v2.1 trên Amoy: 0x45A7A90b137db756B5d9a3F9425754CcF15f5e56 (Verified trên PolygonScan)
   - TxHash verify & cấp role:
-  - Vấn đề phát sinh (nếu có):
+    - Deploy v2.1: 0xee0700e3025179a2afa07e236724853cce7cd3abbf690d1e41f14be33fc7443d
+    - Grant AUCTION_CONTRACT_ROLE (v2.1): 0x95412463d5412cbd16ef5143e15279086bc5971a0f386846bdfa803f42b3d4d4
+    - Revoke AUCTION_CONTRACT_ROLE (v2.0 cũ): 0x9d931e1f88626d9c12a1bc52e8b6364d2d87608447a2916283827214578286f2
+    - Grant SETTLEMENT_OPERATOR_ROLE (Bot Phi): 0x65b570922d938556d152c37be39d3f1f13280e56780c7a91bfc30dbec5dae55c
+  - Vấn đề phát sinh (nếu có): PolygonScan V1 API deprecated -> Đã chuyển hardhat.config.js sang chuẩn Etherscan V2 API và verify thành công.
 ```
