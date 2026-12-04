@@ -11,6 +11,9 @@ Endpoint (tiền tố `/api/v1`):
 - GET    /sessions/{sessionId}/matches
 - GET    /sessions/{sessionId}/trades dành cho bot settlement: mỗi match kèm hai lệnh đã ký (MatchedTrade)
 - POST   /settlements/confirm         bot báo các trade đã có event TradeSettled; engine ghi `settled_amount`
+- POST   /settlements/fail            bot báo các trade có event TradeSettlementFailed; match chuyển FAILED
+- GET    /orders?trader=&tokenId=     mọi lệnh của một ví
+- GET    /oracle/corridor/{tokenId}   dải giá Oracle (FR-05)
 - WS     /ws/orderbook/{tokenId}     snapshot khi kết nối, rồi orderbook.update / match.executed
 
 Chạy thử:  uvicorn api_service:app --reload   (Swagger UI ở /docs)
@@ -180,10 +183,21 @@ class SettlementItem(BaseModel):
     bidOrderId: str
     askOrderId: str
     amount: int = Field(gt=0, le=UINT128_MAX)
+    txHash: Optional[str] = None
 
 
 class ConfirmSettlementsRequest(BaseModel):
     settlements: list[SettlementItem]
+
+
+class FailureItem(BaseModel):
+    tradeHash: str
+    reason: str = Field(max_length=500)
+    txHash: Optional[str] = None
+
+
+class FailSettlementsRequest(BaseModel):
+    failures: list[FailureItem]
 
 
 def _recover(domain: dict, types: dict, message: dict, signature: str) -> str:
@@ -202,6 +216,9 @@ class _ConnectionManager:
     async def connect(self, token_id: int, ws: WebSocket) -> None:
         await ws.accept()
         self._subs.setdefault(token_id, set()).add(ws)
+
+    def has_subscribers(self, token_id: int) -> bool:
+        return bool(self._subs.get(token_id))
 
     def disconnect(self, token_id: int, ws: WebSocket) -> None:
         self._subs.get(token_id, set()).discard(ws)
@@ -261,11 +278,17 @@ def create_app(
         if admin_key is not None and not hmac.compare_digest((x_api_key or "").encode(), admin_key.encode()):
             raise HTTPException(401, "missing or wrong X-API-Key")
 
+    # tradeHash -> (tx_hash, reason) của trade có event TradeSettlementFailed (bản trong bộ nhớ; có DB thì lưu thêm ở DB)
+    failed_trades: Dict[str, Tuple[Optional[str], str]] = {}
+    settled_tx: Dict[str, Optional[str]] = {}
+
     def _trade_hash(m: MatchResult) -> Optional[str]:
-        """tradeHash theo công thức hợp đồng hiện tại; None nếu order_id không phải bytes32."""
+        """tradeHash v2.1 (có sessionId); None nếu order_id không phải bytes32 hoặc match thiếu session_id."""
+        if m.session_id is None:
+            return None
         try:
-            h = compute_trade_hash(bytes.fromhex(m.bid_order_id[2:]), bytes.fromhex(m.ask_order_id[2:]),
-                                   m.amount, int(m.clearing_price))
+            h = compute_trade_hash(int(m.session_id), bytes.fromhex(m.bid_order_id[2:]),
+                                   bytes.fromhex(m.ask_order_id[2:]), m.amount, int(m.clearing_price))
         except ValueError:
             return None
         return "0x" + h.hex()
@@ -328,6 +351,8 @@ def create_app(
         return [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
 
     async def _push_book(token_id: int) -> None:
+        if not manager.has_subscribers(token_id):
+            return  # snapshot quét toàn sổ (O(N)); không ai nghe thì bỏ qua
         await manager.broadcast(
             token_id, {"event": "orderbook.update", "tokenId": token_id, "data": agent.snapshot(token_id)}
         )
@@ -597,8 +622,12 @@ def create_app(
             row = rows[i] if i < len(rows) else None
             if row is not None:
                 status, tx_hash, reason = row["settlement_status"], row["tx_hash"], row["failure_reason"]
+            elif h in confirmed_hashes:
+                status, tx_hash, reason = "SETTLED", settled_tx.get(h), None
+            elif h in failed_trades:
+                status, (tx_hash, reason) = "FAILED", failed_trades[h]
             else:
-                status, tx_hash, reason = ("SETTLED" if h in confirmed_hashes else "PENDING"), None, None
+                status, tx_hash, reason = "PENDING", None, None
             out.append({
                 "bidOrderId": m.bid_order_id,
                 "askOrderId": m.ask_order_id,
@@ -657,6 +686,7 @@ def create_app(
                 raise HTTPException(409, f"tradeHash {trade_hash} does not match any match made by the engine")
             seen_now.add(trade_hash)
             planned.append((trade_hash, bid_id, ask_id, item.amount))
+            settled_tx[trade_hash] = item.txHash
         extra: Dict[str, int] = {}
         for _, bid_id, ask_id, amount in planned:
             for order_id in (bid_id, ask_id):
@@ -669,13 +699,39 @@ def create_app(
             agent.confirm_settlement(bid_id, amount)
             agent.confirm_settlement(ask_id, amount)
             confirmed_hashes.add(trade_hash)
+        for trade_hash, *_ in planned:
+            failed_trades.pop(trade_hash, None)  # thử lại sau FAILED rồi thành công
         if store and planned:
             store.save_orders([agent.get_order(o) for o in extra])
-            store.mark_settled([p[0] for p in planned])
+            for trade_hash, *_ in planned:
+                store.mark_settled([trade_hash], settled_tx.get(trade_hash))
             store.set_meta("confirmed_hashes", sorted(confirmed_hashes))
         for token_id in {agent.get_order(o).order.token_id for o in extra}:
             await _push_book(token_id)
         return {"accepted": len(planned), "duplicated": duplicated}
+
+    @app.post("/api/v1/settlements/fail")
+    async def fail_settlements(req: FailSettlementsRequest, x_api_key: Optional[str] = Header(default=None)) -> dict:
+        """Bot báo các trade có event TradeSettlementFailed. Trade đã SETTLED thì giữ nguyên (bỏ qua)."""
+        _require_admin(x_api_key)
+        known = _known_trades()
+        for item in req.failures:
+            h = item.tradeHash.lower()
+            if not BYTES32_RE.match(h):
+                raise HTTPException(400, "tradeHash must be 0x + 64 hex characters")
+            if h not in known:
+                raise HTTPException(409, f"tradeHash {h} does not match any match made by the engine")
+        marked = ignored = 0
+        for item in req.failures:
+            h = item.tradeHash.lower()
+            if h in confirmed_hashes:
+                ignored += 1
+                continue
+            failed_trades[h] = (item.txHash, item.reason)
+            if store:
+                store.mark_failed(h, item.reason, item.txHash)
+            marked += 1
+        return {"failed": marked, "ignored_already_settled": ignored}
 
     @app.websocket("/ws/orderbook/{token_id}")
     async def ws_orderbook(ws: WebSocket, token_id: int) -> None:

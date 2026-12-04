@@ -1,14 +1,15 @@
-# Hướng dẫn chạy Bot Settlement Submitter (Task P.1)
+# Hướng dẫn chạy Bot Settlement Submitter (Task P.1, nâng cấp v2.1 ở P3.3)
 
-Bot đưa kết quả khớp lệnh của một phiên từ Matching Engine lên `CarbonDoubleAuction.batchSettleTrades` trên Polygon Amoy. Mã nguồn: `system_agents/matching_engine/settlement_submitter.py`.
+Bot đưa kết quả khớp lệnh của một phiên từ Matching Engine lên `CarbonDoubleAuction.batchSettleTrades(sessionId, trades)` (hợp đồng v2.1) trên Polygon Amoy. Mã nguồn: `system_agents/matching_engine/settlement_submitter.py`.
 
 ## Luồng
 
 ```
 Trader --POST /orders (EIP-712)--> API (api_service.py) --run_session--> MatchResult[]
 Bot  --GET /sessions/{id}/trades--> hai lệnh đã ký + khối lượng + giá  (cần X-API-Key nếu API đặt admin_key)
-Bot  --kiểm tra trước (đọc chain)--> batchSettleTrades (ví Operator ký)
-Bot  --đọc event TradeSettled từng trade--> POST /settlements/confirm --> engine ghi settled_amount
+Bot  --kiểm tra trước (đọc chain)--> batchSettleTrades(sessionId, trades) (ví Operator ký, mỗi batch một phiên)
+Bot  --event TradeSettled--> POST /settlements/confirm --> engine ghi settled_amount, match = settled (+ tx_hash)
+Bot  --event TradeSettlementFailed--> POST /settlements/fail --> match = failed (+ lý do đã giải mã, tx_hash)
 ```
 
 Trạng thái mỗi trade trong báo cáo của bot:
@@ -17,12 +18,14 @@ Trạng thái mỗi trade trong báo cáo của bot:
 | --- | --- |
 | `SETTLED` | Có event `TradeSettled` trên chuỗi |
 | `SKIPPED` | Không gửi: payload sai hoặc kiểm tra trước thất bại (hết hạn, đã hủy on-chain, nonce thấp hơn, `tradeHash` đã dùng, vượt khối lượng đã ký, chữ ký không khớp, bên mua thiếu số dư hoặc allowance, bên bán thiếu tín chỉ hoặc chưa `setApprovalForAll`, bên mua có mã) |
-| `FAILED` | Biết chắc trade không được thanh toán: hợp đồng bỏ qua trong `try/catch` (số dư hoặc allowance thay đổi sau lần kiểm trước, hook ERC-1155 từ chối, hoặc chạy với `--no-funds-check`), hoặc giao dịch bị revert |
-| `UNKNOWN` | Đã gửi giao dịch nhưng không xác định được kết quả (hết giờ chờ biên nhận, lỗi mạng sau khi gửi, event không khớp). Giao dịch có thể vẫn được đào: dùng `--recover-tx` bên dưới, không chạy lại phiên |
+| `FAILED` | Biết chắc trade không được thanh toán: có event `TradeSettlementFailed` (lý do là custom error được giải mã, vd `ERC20InsufficientAllowance(...)`), hoặc giao dịch bị revert. Bot báo engine qua `POST /api/v1/settlements/fail` |
+| `UNKNOWN` | Đã gửi giao dịch nhưng không xác định được kết quả (hết giờ chờ biên nhận, lỗi mạng sau khi gửi, event không khớp: mỗi trade phải có đúng một `TradeSettled` hoặc một `TradeSettlementFailed` đúng index). Giao dịch có thể vẫn được đào: dùng `--recover-tx` bên dưới, không chạy lại phiên |
 
 Các trade đã `SETTLED` ở batch trước luôn được báo cho engine, kể cả khi batch sau gặp lỗi.
 
 Giao dịch `batchSettleTrades` vẫn thành công khi có trade lỗi bên trong; bot chỉ dựa vào event, không dựa vào trạng thái giao dịch.
+
+`tradeHash` v2.1 = `keccak256(abi.encode(sessionId, bidOrderId, askOrderId, matchAmount, clearingPrice))`; `sessionId` là số phiên của engine. Engine tính cùng công thức để đối chiếu khi nhận `confirm`/`fail` và trả `tradeHash` trong `GET /sessions/{id}/matches`.
 
 ## Chuẩn bị chạy trên Amoy (làm một lần)
 
@@ -51,9 +54,12 @@ cd system_agents/matching_engine
 uvicorn api_service:app --port 8000          # cửa sổ 1: API, đặt AUCTION_CONTRACT_ADDRESS trước khi chạy
 python settlement_submitter.py --session-id 1 --dry-run   # chỉ kiểm tra trước, không gửi giao dịch
 python settlement_submitter.py --session-id 1             # nộp thật, in TxHash
+python settlement_submitter.py --watch --interval 15      # daemon: nộp trade pending của mọi phiên đã đóng
 ```
 
-Khi có trade `UNKNOWN`, bot in sẵn lệnh khôi phục. Lệnh này không gửi giao dịch nào: nó đọc event `TradeSettled` của giao dịch đã đào rồi báo engine các trade của phiên đã được thanh toán:
+`--watch` hỏi `GET /sessions/current` rồi `GET /sessions/{id}/matches` của các phiên từ `--from-session` (mặc định 1), chỉ nộp các trade có `settlement_status = pending`. Phiên không còn trade pending được nhớ, không hỏi lại. Lỗi mạng hoặc engine trong một vòng quét chỉ được ghi log, daemon chạy tiếp. Trade đã gửi mà chưa rõ kết quả vẫn `pending` ở engine; vòng sau bước kiểm tra trước (`executedTrades`) sẽ bỏ nó nếu đã thanh toán. `--abi` chỉ định file ABI khác `contracts/abis/CarbonDoubleAuction.json`.
+
+Khi có trade `UNKNOWN`, bot in sẵn lệnh khôi phục. Lệnh này không gửi giao dịch nào: nó đọc event `TradeSettled` và `TradeSettlementFailed` của giao dịch đã đào rồi báo engine các trade của phiên (`confirm` và `fail`):
 
 ```
 python settlement_submitter.py --session-id 1 --recover-tx 0x<tx_hash>
@@ -78,14 +84,14 @@ Kết quả kiểm là ảnh chụp tại thời điểm đọc: trader vẫn c�
   ```
   python system_agents/matching_engine/e2e_hardhat/run_e2e.py
   ```
-  Kịch bản: batch 2 trade thành công, nộp lại bị bỏ qua, `--recover-tx`, trade thiếu allowance bị bỏ trước khi gửi (`SKIPPED`) và, với `--no-funds-check`, bị hợp đồng bỏ qua (`FAILED`), bên mua có mã (giả lập EIP-7702 bằng `hardhat_setCode`) bị bỏ qua mặc định và `FAILED` khi cho phép.
+  Cần hợp đồng v2.1 trong `contracts/` (PR #16 của Đức). Kịch bản: batch 2 trade thành công, nộp lại bị bỏ qua, `--recover-tx`, trade thiếu allowance bị bỏ trước khi gửi (`SKIPPED`) và, với `--no-funds-check`, bị hợp đồng bỏ qua (`FAILED`, engine ghi `failed` + `ERC20InsufficientAllowance`), bên mua có mã (giả lập EIP-7702 bằng `hardhat_setCode`) bị bỏ qua mặc định và `FAILED` khi cho phép.
 
 ## Giới hạn đã biết
 
 - Kiểm số dư và allowance chỉ là ảnh chụp trước khi gửi; hợp đồng không khóa tài sản nên trader vẫn có thể rút giữa chừng (trade thành `FAILED`, mục 5.6 của `docs/THREAT_MODELING.md`). Bot chưa đặt giới hạn gas riêng cho từng trade (cần sửa hợp đồng: `try this.executeSettlementExternal{gas: ...}`) và chưa tránh dùng `estimateGas` khi batch có bên mua có mã được cho phép bằng `--allow-contract-traders`.
-- `tradeHash` của hợp đồng không có `sessionId`: khớp lại đúng cặp lệnh, đúng khối lượng và giá ở phiên sau bị hợp đồng từ chối (`TradeAlreadyExecuted`); bot phát hiện qua `executedTrades` và đặt `SKIPPED`. Cần Đức xem xét (xem `docs/THREAT_MODELING.md`, mục 3.2).
 - Engine chưa có trạng thái `PENDING_SETTLEMENT` (spec mục 4): `filled_amount` là khối lượng đã khớp, `settled_amount` là phần có bằng chứng on-chain; hai số có thể lệch.
-- Đã chạy thật trên Amoy một phiên một trade (17/11/2026, mục dưới). Chưa thử trên chuỗi: batch nhiều trade, trade `FAILED`, hết giờ chờ biên nhận, `--recover-tx`.
+- Đã chạy thật trên Amoy: v2.0 một trade (17/11/2026) và v2.1 ba kịch bản batch ≥ 3 trade, batch có trade `FAILED`, `--recover-tx` (04/12/2026, mục dưới). Chưa thử trên chuỗi: hết giờ chờ biên nhận thật; `--watch` mới thử bằng test đơn vị.
+- Engine trên server phải đặt `AUCTION_CONTRACT_ADDRESS=0x45A7A90b137db756B5d9a3F9425754CcF15f5e56` (domain EIP-712 của lệnh) và frontend ký với cùng địa chỉ; lệnh ký cho hợp đồng cũ không settle được trên v2.1.
 
 ## Kết quả chạy thật trên Amoy (17/11/2026)
 
@@ -102,3 +108,17 @@ Kịch bản: hai ví thử, bên mua `0xA4405ECe027f9C0585764b97b3E96dA947b52E7
 Lỗi tìm thấy khi chạy thật và đã sửa: Amoy là chuỗi PoA (`extraData` 104 byte) nên web3 báo `ExtraDataLengthError` khi đọc block; `Web3Chain.from_rpc` giờ bật `ExtraDataToPOAMiddleware`. Test local dùng chuỗi giả nên không bắt được lỗi này. Bot dừng ở bước khởi động, chưa gửi giao dịch nào khi lỗi.
 
 Lưu ý khi chạy lại: bot đọc khóa từ biến môi trường, không tự đọc `.env`. RPC `poly-amoy-testnet.api.pocket.network` (mặc định) chưa được kiểm; lần chạy dùng `https://polygon-amoy-bor-rpc.publicnode.com`. Engine giữ phiên trong bộ nhớ nên khởi động lại thì số phiên về 1; do `tradeHash` không có `sessionId`, nộp lại đúng cặp lệnh, khối lượng và giá sẽ bị từ chối.
+
+## Kết quả chạy thật trên Amoy với hợp đồng v2.1 (04/12/2026, P3.3)
+
+Cấu hình: `CarbonDoubleAuction` v2.1 `0x45A7A90b137db756B5d9a3F9425754CcF15f5e56` (cùng `MockUSDC`, `CarbonCredit1155` như trên; `paused = false`). Ví Operator `0xa4b198e0f6EB111F6B1dcc1c898C024222240EDE`, `hasRole(SETTLEMENT_OPERATOR_ROLE)` = true. Engine chạy cục bộ (SQLite, Oracle ±20%, `AUCTION_CONTRACT_ADDRESS` = v2.1), lệnh ký EIP-712 thật bằng hai ví thử ở trên, lô 101, RPC `https://polygon-amoy-bor-rpc.publicnode.com`, gas 70,125 gwei.
+
+Chuẩn bị: bên mua `approve` 1.000 USDC cho v2.1 (`0x04e3014993338ddcc93ede5137b069f0b9138912994e6b3b1c3adcb208dd9585`), bên bán `setApprovalForAll` (`0x6a01b0999fa9fe8caa3a194b2ab55ca7a620f9fc9781fc9abc622192ac03691c`).
+
+| Kịch bản | Phiên | TxHash | Gas | Kết quả |
+| --- | --- | --- | --- | --- |
+| A. Batch 3 trade hợp lệ (3 bán 1 tCO₂e @ 14,0/14,2/14,4; 3 mua @ 15,0/14,8/14,6) | 1 | `0x630c8c388c339e2c3a0fc5576d9827b341f446e74ee544d71842012f2b811ff2` | 504.892 | 3 `TradeSettled`; engine: 3 match `settled`; mã thoát 0 |
+| B. Batch có 1 trade lỗi (ví Operator đặt mua, không allowance, chạy `--no-funds-check`) | 2 | `0x7ff11dcc7a52460be77eeb53ecea7daba6cb766b0ceaeeb6afddcd505816a305` | 373.305 | 1 `TradeSettled` + 1 `TradeSettlementFailed`; lý do giải mã `ERC20InsufficientAllowance(0x45a7…, 0, 14500000)`; engine: 1 `settled`, 1 `failed` kèm lý do; mã thoát 1 (đúng thiết kế khi có FAILED) |
+| C. Nộp batch nhưng không báo engine (mô phỏng bot chết sau khi tx được đào), rồi `--recover-tx` | 3 | `0x603cb1439767b0ef1a415056400c9fd55feead1700b9e312f7d57994895c2141` | 240.572 | Trước khôi phục engine `pending`; `--recover-tx` đọc 1 `TradeSettled` → engine `settled`; mã thoát 0 |
+
+Script chạy ba kịch bản không nằm trong repo (đọc khóa từ `.env` cục bộ); có thể dựng lại từ `e2e_hardhat/run_e2e.py`.

@@ -75,8 +75,9 @@ def main() -> int:
         wait_for(RPC, {"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []})
         out = run([npx, "hardhat", "run", str(HERE / "setup.js"), "--network", "localhost"])
         cfg = json.loads(out.stdout.strip().splitlines()[-1])
+        # ORACLE_CHECK_ENABLED=false: token 1 của node cục bộ không có giá tham chiếu; e2e này kiểm settlement.
         env = dict(os.environ, AUCTION_CONTRACT_ADDRESS=cfg["auction"], PYTHONIOENCODING="utf-8",
-                   MATCHING_API_KEY="e2e-admin-key")  # kiểm tra luôn đường xác thực quản trị
+                   MATCHING_API_KEY="e2e-admin-key", ORACLE_CHECK_ENABLED="false")  # kiểm luôn xác thực quản trị
         admin = {"X-API-Key": env["MATCHING_API_KEY"]}
         server = subprocess.Popen(
             [sys.executable, "-m", "uvicorn", "api_service:app", "--port", "8000", "--log-level", "warning"],
@@ -164,7 +165,13 @@ def main() -> int:
         assert res.returncode == 1 and "TxHash" in res.stdout, res.stdout + res.stderr
         assert n_lines(res.stdout, "FAILED") == 1 and n_lines(res.stdout, "SKIPPED") == 1, res.stdout  # SKIPPED: trade của bid3 đã chạy
         assert order(bid4)["settled_amount"] == 0
-        print("   OK")
+        # v2.1: event TradeSettlementFailed được giải mã và báo về engine -> match chuyển FAILED kèm lý do.
+        assert "ERC20InsufficientAllowance" in res.stdout, res.stdout
+        m2 = httpx.get(f"{API}/api/v1/sessions/2/matches").json()["matches"]
+        bad = [m for m in m2 if m["bidOrderId"] == bid4.lower()]
+        assert len(bad) == 1 and bad[0]["settlement_status"] == "failed" and "Allowance" in bad[0]["failure_reason"], m2
+        assert bad[0]["tx_hash"] == re.search(r"TxHash: (0x[0-9a-fA-F]{64})", res.stdout).group(1), m2
+        print("   OK: TradeSettlementFailed giải mã đúng, engine ghi FAILED + lý do + tx")
 
         print("== Phiên 3: bên mua là EOA ủy quyền mã (EIP-7702, giả lập bằng hardhat_setCode)")
         ask3 = place("seller", 1, 10, 10_000_000)
