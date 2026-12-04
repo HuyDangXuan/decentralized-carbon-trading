@@ -207,5 +207,94 @@ class TestApiService(unittest.TestCase):
             self.assertEqual(ev["data"]["clearingPrice"], 11_000_000)
 
 
+@unittest.skipUnless(HAVE_DEPS, "cần fastapi, eth-account, httpx")
+class TestOracleNonceCancel(unittest.TestCase):
+    """P3.2: dải giá Oracle (FR-05), nonce on-chain, payload CancelRequest của frontend."""
+
+    # dùng lại tiện ích ký của TestApiService (hàm thường, không kéo theo các test của lớp đó)
+    sign = TestApiService.sign if HAVE_DEPS else None
+    order_body = TestApiService.order_body if HAVE_DEPS else None
+    cancel_body = TestApiService.cancel_body if HAVE_DEPS else None
+
+    def setUp(self):
+        self.clock = [NOW]
+        self.onchain = {}
+        self.app = api_service.create_app(
+            contract_address=CONTRACT, now_fn=lambda: self.clock[0],
+            oracle=api_service.CarbonOracleAgent(allowed_deviation_pct=0.20),
+            onchain_nonce_fn=self.lookup_nonce,
+        )
+        self.client = TestClient(self.app)
+        self.alice = Account.from_key(KEY_ALICE)
+        self.domain = {"name": "EPU Carbon Double Auction", "version": "2.0", "chainId": 80002,
+                       "verifyingContract": CONTRACT}
+
+    def lookup_nonce(self, trader):
+        value = self.onchain.get(trader, 0)
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    def post(self, body):
+        return self.client.post("/api/v1/orders", json=body)
+
+    def body_with_nonce(self, n, price, nonce):
+        message = {"orderId": oid(n), "trader": self.alice.address, "orderType": 0, "tokenId": 101,
+                   "amount": 1, "pricePerUnit": price, "nonce": nonce, "deadline": FUTURE}
+        return {"order": message, "signature": self.sign(KEY_ALICE, api_service.ORDER_TYPES, message)}
+
+    def test_price_inside_corridor_accepted_including_bounds(self):
+        # tham chiếu #101 = 14_500_000; ±20% -> [11_600_000, 17_400_000]
+        for n, price in ((1, 11_600_000), (2, 14_500_000), (3, 17_400_000)):
+            self.assertEqual(self.post(self.order_body(KEY_ALICE, self.alice, n, 0, price, 1)).status_code, 201)
+
+    def test_price_outside_corridor_is_422_with_bounds(self):
+        for n, price in ((4, 11_599_999), (5, 17_400_001)):
+            r = self.post(self.order_body(KEY_ALICE, self.alice, n, 0, price, 1))
+            self.assertEqual(r.status_code, 422)
+            body = r.json()
+            self.assertEqual(body["error_code"], "PRICE_OUT_OF_BOUNDS")
+            self.assertEqual(
+                (body["floor_micro_usdc"], body["ceiling_micro_usdc"], body["reference_micro_usdc"]),
+                (11_600_000, 17_400_000, 14_500_000),
+            )
+        self.assertEqual(self.client.get("/api/v1/orderbook/101").json(), {"bids": [], "asks": []})
+
+    def test_corridor_endpoint(self):
+        c = self.client.get("/api/v1/oracle/corridor/101").json()
+        self.assertEqual(
+            (c["project_type"], c["floor_micro_usdc"], c["ceiling_micro_usdc"], c["deviation_pct"], c["enforced"]),
+            ("FORESTRY_AFOLU", 11_600_000, 17_400_000, 0.20, True),
+        )
+        off = TestClient(api_service.create_app()).get("/api/v1/oracle/corridor/101").json()
+        self.assertFalse(off["enforced"])
+
+    def test_nonce_below_onchain_rejected(self):
+        self.onchain[self.alice.address.lower()] = 3
+        r = self.post(self.body_with_nonce(10, 14_500_000, 2))
+        self.assertEqual(r.status_code, 409)
+        self.assertEqual((r.json()["error_code"], r.json()["onchain_nonce"]), ("NONCE_INVALIDATED", 3))
+        self.assertEqual(self.post(self.body_with_nonce(11, 14_500_000, 3)).status_code, 201)
+
+    def test_nonce_rpc_failure_does_not_block_orders(self):
+        self.onchain[self.alice.address.lower()] = ConnectionError("rpc down")
+        self.assertEqual(self.post(self.body_with_nonce(12, 14_500_000, 0)).status_code, 201)
+
+    def test_cancel_accepts_frontend_camelcase_payload(self):
+        self.post(self.order_body(KEY_ALICE, self.alice, 30, 0, 14_500_000, 1))
+        message = {"orderId": oid(30), "cancelNonce": 5, "deadline": FUTURE}
+        body = {"trader": self.alice.address, "cancelNonce": 5, "deadline": FUTURE,
+                "signature": self.sign(KEY_ALICE, api_service.CANCEL_TYPES, message)}
+        r = self.client.request("DELETE", f"/api/v1/orders/{oid(30)}", json=body)
+        self.assertEqual((r.status_code, r.json()["status"]), (200, "CANCELLED"))
+
+    def test_cancel_with_wrong_trader_field_is_403(self):
+        self.post(self.order_body(KEY_ALICE, self.alice, 31, 0, 14_500_000, 1))
+        body = {**self.cancel_body(KEY_ALICE, 31, 1), "trader": "0x" + "99" * 20}
+        r = self.client.request("DELETE", f"/api/v1/orders/{oid(31)}", json=body)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.client.get(f"/api/v1/orders/{oid(31)}").json()["status"], "NEW")
+
+
 if __name__ == "__main__":
     unittest.main()

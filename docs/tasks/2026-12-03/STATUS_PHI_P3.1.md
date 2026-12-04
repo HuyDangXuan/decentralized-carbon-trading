@@ -7,7 +7,7 @@ Nhánh: `feat/phi-persistence-oracle-stress`, tạo từ `main` mới nhất. **
 | Task | Hạn | Trạng thái |
 |---|---|---|
 | P3.1 Lưu SQLite + tự đóng phiên | 10/12 | ✅ Xong: commit `76b27c8` |
-| P3.2 Dải giá Oracle, corridor API, chặn lệnh trùng và nonce, CancelRequest | 10/12 | 🔲 Chưa làm, cần chốt ±20% hay ±40% |
+| P3.2 Dải giá Oracle, corridor API, chặn lệnh trùng và nonce, CancelRequest | 10/12 | ✅ Xong (±20% theo Huy chốt), xem mục P3.2 |
 | P3.3 Settlement v2.1 (`batchSettleTrades`, `--watch`) | 13/12 | 🔲 Chờ contract của Đức (07/12) |
 | P3.4 Benchmark + chạy lại Experiment C | 15/12 | 🔲 Chưa làm |
 
@@ -34,9 +34,14 @@ MATCHING_API_KEY=<đặt khóa riêng>
 
 Hiện `MATCHING_API_KEY` chưa bật, nên ai có URL cũng gọi được `sessions/run` và `settlements/confirm`.
 
-## Cần chốt
+## P3.2: đã làm
 
-1. **P3.2: dải giá Oracle.** SRS ghi ±20%, còn `oracle_agent.py` đang để ±40%. Nếu không có ý kiến khác, Phi để mặc định ±20% và cho chỉnh qua env.
+- `POST /api/v1/orders`: giá ngoài dải Oracle bị trả **422** `{error_code:"PRICE_OUT_OF_BOUNDS", detail, floor_micro_usdc, ceiling_micro_usdc, reference_micro_usdc}`. Dùng `CarbonOracleAgent.inspect_order_price_micro` của Huy (±20%, chỉnh qua `ORACLE_DEVIATION_PCT`). Bật mặc định ở server thật; tắt bằng `ORACLE_CHECK_ENABLED=false`.
+- `GET /api/v1/oracle/corridor/{tokenId}`: trả dải giá và cờ `enforced`. Với lô #101 là [11.600.000, 17.400.000] micro-USDC.
+- **Nonce:** đặt `WEB3_RPC_URL` thì lệnh có `nonce < userNonces(trader)` on-chain bị trả **409** `NONCE_INVALIDATED`. Nếu RPC lỗi thì vẫn nhận lệnh (chỉ ghi log), vì hợp đồng còn kiểm lại khi settle. Lệnh trùng `orderId` vẫn bị 409.
+- **Hủy lệnh (`DELETE /api/v1/orders/{id}`):** dùng `CancelRequest(bytes32 orderId, uint256 cancelNonce, uint256 deadline)`, cùng domain với `Order`. Nhận cả `cancelNonce` lẫn `cancel_nonce`, có thể gửi kèm `trader`, `chainId`, `verifyingContract`. Gửi `trader` không khớp với chủ lệnh thì bị 403.
+- **Lưu ý cho Thắng:** `matchingApi.cancelOrder` hiện chỉ gửi `{trader, signature}`, nên engine sẽ trả 400. Cần gửi thêm `cancelNonce` và `deadline`, và ký đúng struct trên.
+- **Test:** thêm 7 test (`TestOracleNonceCancel`); toàn bộ engine **205 passed**.
 
 ## Giới hạn còn lại
 
