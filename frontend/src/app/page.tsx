@@ -8,11 +8,8 @@
 
 import React, { useState } from "react";
 import { useAccount } from "wagmi";
-import { ConnectWalletButton } from "@/components/ConnectWalletButton";
-import { NetworkBadge } from "@/components/NetworkBadge";
 import { CreditBalanceCard } from "@/components/CreditBalanceCard";
 import { MockUsdcBalanceCard } from "@/components/MockUsdcBalanceCard";
-import { FaucetModal } from "@/components/FaucetModal";
 import { TradingFloor } from "@/components/TradingFloor";
 import { parseTokenId } from "@/lib/orders";
 
@@ -23,32 +20,7 @@ export default function HomePage() {
   try { validTokenId = parseTokenId(tokenIdInput); } catch { /* Display validation below. */ }
 
   return (
-    <div className="min-h-screen">
-      {/* ── HEADER / NAVBAR ── */}
-      <header className="sticky top-0 z-40 bg-gray-900/80 backdrop-blur-md border-b border-gray-800">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap gap-3 items-center justify-between">
-          {/* Logo & Title */}
-          <div className="flex items-center gap-3">
-            <span className="text-2xl">🌱</span>
-            <div>
-              <h1 className="text-lg font-bold text-white leading-tight">
-                CarbonChain
-              </h1>
-              <p className="text-[10px] text-gray-500">
-                Giao dịch Tín chỉ Carbon · ĐH Điện Lực
-              </p>
-            </div>
-          </div>
-
-          {/* Network + Wallet */}
-          <div className="flex flex-wrap max-w-full items-center gap-3">
-            <NetworkBadge />
-            <FaucetModal />
-            <ConnectWalletButton />
-          </div>
-        </div>
-      </header>
-
+    <div className="min-h-[calc(100vh-4rem)]">
       {/* ── MAIN CONTENT ── */}
       <main className="max-w-6xl mx-auto px-4 py-8">
         {!isConnected ? (

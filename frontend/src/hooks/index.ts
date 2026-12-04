@@ -1,11 +1,16 @@
 export { useWalletConnection } from "./useWalletConnection";
+export { useAuctionApprovals } from "./useAuctionApprovals";
 export {
   useCreditBalance,
   useCreditURI,
+  useAmoyCreditLot,
+  useTokenCID,
+  useBufferPoolBalance,
+  useMetadataIntegrityHash,
   useCreditTotalSupply,
   useCreditTotalRetired,
   useIsApprovedForAll,
-  useMintCarbonCredit,
+  useMintProjectLot,
   useRetireCarbonCredit,
   useTransferCredit,
   useSetApprovalForAll,

@@ -1,15 +1,15 @@
 "use client";
 
-import { erc20Abi, formatUnits } from "viem";
+import { formatUnits } from "viem";
 import { useAccount, useReadContract } from "wagmi";
-import { getContractAddresses } from "../contracts";
+import { getContractAddresses, MOCK_USDC_ABI } from "../contracts";
 
 export function MockUsdcBalanceCard() {
   const { address, chainId } = useAccount();
   const contractAddress = getContractAddresses(chainId)?.mockUsdc;
   const balance = useReadContract({
     address: contractAddress,
-    abi: erc20Abi,
+    abi: MOCK_USDC_ABI,
     chainId,
     functionName: "balanceOf",
     args: address ? [address] : undefined,

@@ -88,3 +88,83 @@ test("a mismatched acknowledgement is not shown as an accepted order", async () 
   const result = await new MatchingApiClient("http://engine", fetchJson({ order_id: "other", status: "ACTIVE" })).submitOrder(signed);
   assert.equal(result.success, false);
 });
+test("listOrders restores persisted order history with filled and settled fields", async () => {
+  const fetcher: typeof fetch = async (url) => {
+    assert.equal(url, `http://engine/api/v1/orders?trader=${encodeURIComponent(address)}&tokenId=101`);
+    return new Response(JSON.stringify({
+      trader: address.toLowerCase(),
+      orders: [{ ...rawOrder, status: "NEW", filled_amount: "4", settled_amount: "2", deadline: "2000000000", time_in_force: "GTC" }],
+    }), { status: 200 });
+  };
+  const result = await new MatchingApiClient("http://engine", fetcher).listOrders(address, "101");
+  assert.equal(result.success, true);
+  assert.equal(result.data?.length, 1);
+  assert.equal(result.data?.[0]?.filledAmount, "4");
+  assert.equal(result.data?.[0]?.settledAmount, "2");
+  assert.equal(result.data?.[0]?.timeInForce, "GTC");
+});
+test("cancelOrder sends CancelRequest EIP-712 payload to DELETE /orders/{orderId}", async () => {
+  let sentMethod = "";
+  let sentBody: unknown;
+  const fetcher: typeof fetch = async (url, init) => {
+    assert.equal(url, `http://engine/api/v1/orders/${encodeURIComponent(id)}`);
+    sentMethod = init?.method ?? "";
+    sentBody = JSON.parse(String(init?.body));
+    return new Response(JSON.stringify({ orderId: id, status: "CANCELLED" }), { status: 200 });
+  };
+  const cancelSig = `0x${"44".repeat(65)}` as const;
+  const res = await new MatchingApiClient("http://engine", fetcher).cancelOrder({
+    orderId: id, trader: address, cancelNonce: "99", deadline: "2000000600",
+    signature: cancelSig, chainId: 80002, verifyingContract: address,
+  });
+  assert.equal(res.success, true);
+  assert.equal(sentMethod, "DELETE");
+  assert.deepEqual(sentBody, {
+    signature: cancelSig, cancelNonce: "99", deadline: "2000000600",
+    trader: address, chainId: 80002, verifyingContract: address,
+  });
+});
+test("Oracle corridor, HTTP 422 PRICE_OUT_OF_BOUNDS, and session matches parse safely", async () => {
+  const api = new MatchingApiClient("http://engine", async (url) => {
+    const target = String(url);
+    if (target.endsWith("/oracle/corridor/101")) {
+      return new Response(JSON.stringify({
+        token_id: 101, project_type: "FORESTRY_AFOLU", deviation_pct: 0.2,
+        reference_micro_usdc: 14500000, floor_micro_usdc: 11600000, ceiling_micro_usdc: 17400000, enforced: true,
+      }), { status: 200 });
+    }
+    if (target.endsWith("/sessions/7/matches")) {
+      return new Response(JSON.stringify({
+        session_id: 7,
+        matches: [{
+          bidOrderId: id, askOrderId: id, tokenId: 101, amount: 3, clearingPrice: 14500000,
+          tradeHash: `0x${"aa".repeat(32)}`, settlement_status: "settled", tx_hash: `0x${"bb".repeat(32)}`, failure_reason: null,
+        }],
+      }), { status: 200 });
+    }
+    return new Response(JSON.stringify({
+      error_code: "PRICE_OUT_OF_BOUNDS",
+      detail: "Giá đặt vượt trần giá Oracle",
+      floor_micro_usdc: 11600000,
+      ceiling_micro_usdc: 17400000,
+      reference_micro_usdc: 14500000,
+    }), { status: 422 });
+  });
+
+  const corridor = await api.getOracleCorridor("101");
+  assert.equal(corridor.success, true);
+  assert.equal(corridor.data?.floorMicroUsdc, "11600000");
+  assert.equal(corridor.data?.ceilingMicroUsdc, "17400000");
+  assert.equal(corridor.data?.enforced, true);
+
+  const matches = await api.listSessionMatches("7");
+  assert.equal(matches.success, true);
+  assert.equal(matches.data?.[0]?.settlementStatus, "settled");
+  assert.equal(matches.data?.[0]?.txHash, `0x${"bb".repeat(32)}`);
+
+  const rejected = await api.submitOrder(signed);
+  assert.equal(rejected.success, false);
+  assert.equal(rejected.errorCode, "PRICE_OUT_OF_BOUNDS");
+  assert.equal(rejected.httpStatus, 422);
+  assert.match(rejected.error!, /11\.6 – 17\.4 USDC/);
+});
