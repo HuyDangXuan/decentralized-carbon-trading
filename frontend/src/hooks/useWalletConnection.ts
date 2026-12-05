@@ -22,7 +22,7 @@ import {
   useSwitchChain,
 } from "wagmi";
 import { ResourceUnavailableRpcError, UserRejectedRequestError } from "viem";
-import { DEFAULT_CHAIN, CHAIN_DISPLAY_NAMES } from "../web3/config";
+import { AMOY_METAMASK_NETWORK_PARAMS, DEFAULT_CHAIN, CHAIN_DISPLAY_NAMES } from "../web3/config";
 
 /** Trạng thái kết nối ví trả về cho UI */
 export interface WalletState {
@@ -46,6 +46,8 @@ export interface WalletState {
   nativeBalance: string;
   /** Symbol native token */
   nativeSymbol: string;
+  /** Đang làm mới số dư native token */
+  isRefreshingBalance: boolean;
   /** Lỗi kết nối (nếu có) */
   error: Error | null;
 }
@@ -60,13 +62,30 @@ export interface WalletActions {
   switchChain: (chainId: number) => void;
   /** Chuyển về chain mặc định (Polygon Amoy) */
   switchToDefaultChain: () => void;
+  /** Làm mới số dư POL/ETH từ RPC */
+  refreshBalance: () => void;
+  /** Thêm / cấu hình mạng Polygon Amoy với RPC PublicNode vào MetaMask */
+  configureAmoyPublicRpc: () => Promise<{ ok: boolean; message: string }>;
 }
 
 export function useWalletConnection(): WalletState & WalletActions {
   // --- Wagmi hooks ---
-  const { address, isConnected, isConnecting, chain } = useAccount();
+  const { address, isConnected, isConnecting, chain, connector: activeConnector } = useAccount();
   const config = useConfig();
-  const { data: balanceData } = useBalance({ address });
+  const {
+    data: balanceData,
+    refetch: refetchBalance,
+    isFetching: isRefreshingBalance,
+  } = useBalance({
+    address,
+    chainId: chain?.id,
+    query: {
+      enabled: Boolean(address),
+      refetchInterval: 15_000,
+      refetchOnWindowFocus: true,
+      staleTime: 5_000,
+    },
+  });
   const { connectAsync } = useConnect();
   const { disconnect: wagmiDisconnect, isPending: isDisconnecting } = useDisconnect();
   const { switchChain: wagmiSwitchChain } = useSwitchChain();
@@ -147,6 +166,51 @@ export function useWalletConnection(): WalletState & WalletActions {
     wagmiSwitchChain({ chainId: DEFAULT_CHAIN.id });
   }, [wagmiSwitchChain]);
 
+  const refreshBalance = useCallback(() => {
+    void refetchBalance();
+  }, [refetchBalance]);
+
+  const configureAmoyPublicRpc = useCallback(async (): Promise<{ ok: boolean; message: string }> => {
+    try {
+      let provider: { request?: (args: { method: string; params?: unknown[] }) => Promise<unknown> } | undefined;
+      if (activeConnector) {
+        provider = (await activeConnector.getProvider()) as typeof provider;
+      }
+      if (!provider) {
+        for (const id of ["io.metamask", "metaMask"]) {
+          const candidate = config.connectors.find((item) => item.id === id);
+          if (!candidate) continue;
+          const found = (await candidate.getProvider()) as typeof provider;
+          if (found) {
+            provider = found;
+            break;
+          }
+        }
+      }
+      if (!provider?.request) {
+        return { ok: false, message: "Không tìm thấy provider MetaMask để thêm RPC." };
+      }
+      await provider.request({
+        method: "wallet_addEthereumChain",
+        params: [AMOY_METAMASK_NETWORK_PARAMS],
+      });
+      void refetchBalance();
+      return {
+        ok: true,
+        message: "Đã gửi cấu hình RPC PublicNode cho Polygon Amoy. Hãy xác nhận trong MetaMask.",
+      };
+    } catch (error) {
+      const code = typeof error === "object" && error !== null && "code" in error ? error.code : undefined;
+      if (code === UserRejectedRequestError.code) {
+        return { ok: false, message: "Bạn đã hủy thao tác thêm mạng Polygon Amoy trong MetaMask." };
+      }
+      return {
+        ok: false,
+        message: "Không thể cập nhật tự động. Hãy đổi RPC Amoy thủ công sang https://polygon-amoy-bor-rpc.publicnode.com.",
+      };
+    }
+  }, [activeConnector, config.connectors, refetchBalance]);
+
   return {
     // State
     isConnected,
@@ -159,6 +223,7 @@ export function useWalletConnection(): WalletState & WalletActions {
     isCorrectChain,
     nativeBalance,
     nativeSymbol,
+    isRefreshingBalance,
     error: connectError,
 
     // Actions
@@ -166,5 +231,7 @@ export function useWalletConnection(): WalletState & WalletActions {
     disconnect,
     switchChain,
     switchToDefaultChain,
+    refreshBalance,
+    configureAmoyPublicRpc,
   };
 }

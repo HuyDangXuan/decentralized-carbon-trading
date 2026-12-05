@@ -18,7 +18,7 @@ Chạy FastAPI từ thư mục gốc của repo bằng Python 3.12. Cài các de
 
 ```powershell
 python -m pip install -r system_agents/matching_engine/requirements.txt "uvicorn[standard]==0.54.0"
-$env:AUCTION_CONTRACT_ADDRESS = '0x6Ee8284848Cf08527175a321fF4B5C5b7e61c46f'
+$env:AUCTION_CONTRACT_ADDRESS = '0x45A7A90b137db756B5d9a3F9425754CcF15f5e56'
 python -m uvicorn --app-dir system_agents/matching_engine api_service:app --host 127.0.0.1 --port 8000
 ```
 

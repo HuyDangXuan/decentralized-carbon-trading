@@ -10,17 +10,30 @@
 import { createConfig, fallback, http, injected } from "wagmi";
 import { polygonAmoy, sepolia } from "wagmi/chains";
 
-const amoyRpcUrl = "https://polygon-amoy.gateway.tenderly.co";
-const amoyPublicNodeRpcUrl = "https://polygon-amoy-bor-rpc.publicnode.com";
-const amoyRpcUrls = [amoyRpcUrl, amoyPublicNodeRpcUrl, ...polygonAmoy.rpcUrls.default.http] as const;
+export const AMOY_PUBLIC_NODE_RPC_URL = "https://polygon-amoy-bor-rpc.publicnode.com";
+const amoyTenderlyRpcUrl = "https://polygon-amoy.gateway.tenderly.co";
+const amoyRpcUrls = [AMOY_PUBLIC_NODE_RPC_URL, amoyTenderlyRpcUrl, ...polygonAmoy.rpcUrls.default.http] as const;
 const amoy = {
   ...polygonAmoy,
   rpcUrls: { default: { http: amoyRpcUrls } },
 };
 const configuredAmoyRpc = process.env.NEXT_PUBLIC_AMOY_RPC_URL?.trim();
-const amoyTransport = configuredAmoyRpc && configuredAmoyRpc !== amoyRpcUrl
-  ? http(configuredAmoyRpc)
+const amoyTransport = configuredAmoyRpc && configuredAmoyRpc !== AMOY_PUBLIC_NODE_RPC_URL
+  ? fallback([http(configuredAmoyRpc, { timeout: 5_000 }), ...amoyRpcUrls.map((url) => http(url, { timeout: 5_000 }))])
   : fallback(amoyRpcUrls.map((url) => http(url, { timeout: 5_000 })));
+
+/** Tham số wallet_addEthereumChain chuẩn cho MetaMask (tránh lỗi Internal JSON-RPC của drpc) */
+export const AMOY_METAMASK_NETWORK_PARAMS = {
+  chainId: "0x13882",
+  chainName: "Polygon Amoy Testnet",
+  nativeCurrency: {
+    name: "POL",
+    symbol: "POL",
+    decimals: 18,
+  },
+  rpcUrls: [AMOY_PUBLIC_NODE_RPC_URL],
+  blockExplorerUrls: ["https://amoy.polygonscan.com"],
+} as const;
 
 /**
  * Cấu hình Wagmi chính.

@@ -21,13 +21,18 @@ export function ConnectWalletButton() {
     isCorrectChain,
     nativeBalance,
     nativeSymbol,
+    isRefreshingBalance,
     error,
     connect,
     disconnect,
     switchToDefaultChain,
+    refreshBalance,
+    configureAmoyPublicRpc,
   } = useWalletConnection();
 
   const [showDetails, setShowDetails] = useState(false);
+  const [rpcNotice, setRpcNotice] = useState<{ ok: boolean; message: string } | null>(null);
+  const [configuringRpc, setConfiguringRpc] = useState(false);
 
   // ── Chưa kết nối ──
   if (!isConnected) {
@@ -82,7 +87,11 @@ export function ConnectWalletButton() {
   return (
     <div className="relative">
       <button
-        onClick={() => setShowDetails(!showDetails)}
+        onClick={() => {
+          const next = !showDetails;
+          setShowDetails(next);
+          if (next) refreshBalance();
+        }}
         className="
           flex items-center gap-3 px-4 py-2 rounded-xl
           bg-gray-800 hover:bg-gray-700
@@ -147,10 +156,49 @@ export function ConnectWalletButton() {
 
           {/* Số dư */}
           <div>
-            <p className="text-[10px] text-gray-400 uppercase tracking-wider mb-1">Số dư</p>
+            <div className="flex items-center justify-between mb-1">
+              <p className="text-[10px] text-gray-400 uppercase tracking-wider">Số dư</p>
+              <button
+                type="button"
+                onClick={refreshBalance}
+                disabled={isRefreshingBalance}
+                className="text-[10px] text-carbon-300 hover:text-carbon-200 disabled:opacity-50"
+              >
+                {isRefreshingBalance ? "Đang cập nhật…" : "↻ Làm mới"}
+              </button>
+            </div>
             <p className="text-lg font-bold text-white">
               {nativeBalance} <span className="text-sm text-gray-400">{nativeSymbol}</span>
             </p>
+          </div>
+
+          {/* Cài RPC PublicNode tránh lỗi drpc trên MetaMask */}
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              disabled={configuringRpc}
+              onClick={async () => {
+                setConfiguringRpc(true);
+                setRpcNotice(null);
+                const result = await configureAmoyPublicRpc();
+                setRpcNotice(result);
+                setConfiguringRpc(false);
+              }}
+              className="
+                w-full py-2 rounded-lg
+                bg-gray-700/60 border border-gray-600
+                text-gray-200 text-xs font-medium
+                hover:bg-gray-700 transition-colors
+                disabled:opacity-50
+              "
+            >
+              {configuringRpc ? "Đang mở MetaMask…" : "⚙️ Cài RPC Amoy (PublicNode)"}
+            </button>
+            {rpcNotice && (
+              <p className={`text-[11px] leading-snug ${rpcNotice.ok ? "text-emerald-300" : "text-amber-300"}`}>
+                {rpcNotice.message}
+              </p>
+            )}
           </div>
 
           {/* Nút ngắt kết nối */}

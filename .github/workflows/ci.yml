@@ -56,6 +56,38 @@ jobs:
       - name: Run Matching Engine unit tests
         run: python -m unittest discover system_agents/matching_engine/ -p "test_*.py" -v
 
+  e2e-hardhat-settlement:
+    name: E2E Settlement (Hardhat + Engine + Bot v2.1)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: system_agents/matching_engine/requirements.txt
+
+      - name: Install Hardhat dependencies & compile contracts
+        run: |
+          npm ci
+          npx hardhat compile
+
+      - name: Install Matching Engine & Settlement dependencies
+        run: python -m pip install -r system_agents/matching_engine/requirements.txt
+
+      - name: Run Hardhat + FastAPI + Settlement Bot E2E suite
+        run: python system_agents/matching_engine/e2e_hardhat/run_e2e.py
+
   metadata-and-agents:
     name: Metadata Schema & MAS Agents (Python)
     runs-on: ubuntu-latest

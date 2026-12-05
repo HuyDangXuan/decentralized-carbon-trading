@@ -27,7 +27,7 @@ Giới hạn của bản mock (chưa có trong spec hoặc chưa nối blockchai
   với `Order` (cho phép chainId/verifyingContract như POST /orders); nhận cả `cancel_nonce` và `cancelNonce`.
 - Dải giá Oracle (422 PRICE_OUT_OF_BOUNDS) bật mặc định ở app chạy thật; GET /oracle/corridor/{tokenId}.
   Nonce < userNonces on-chain bị từ chối khi đặt WEB3_RPC_URL. Chưa kiểm số dư/allowance và hủy on-chain.
-- `verifyingContract` lấy từ biến môi trường AUCTION_CONTRACT_ADDRESS (mặc định địa chỉ 0).
+- `verifyingContract` lấy từ biến môi trường AUCTION_CONTRACT_ADDRESS (mặc định v2.1 0x45A7A90b137db756B5d9a3F9425754CcF15f5e56).
 - `time_in_force` chưa nằm trong struct được ký (điểm Đ5 chưa chốt với Đức), nên người gửi
   lệnh không bị ràng buộc bởi chữ ký về GTC/IOC.
 - POST /sessions/run mở công khai trừ khi truyền `admin_key` cho `create_app` (header X-API-Key).
@@ -72,7 +72,7 @@ ADDRESS_RE = re.compile(r"^0x[0-9a-fA-F]{40}$")
 DOMAIN_NAME = "EPU Carbon Double Auction"
 DOMAIN_VERSION = "2.0"
 CHAIN_ID = 80002  # Polygon Amoy
-DEFAULT_AUCTION_CONTRACT = "0x6Ee8284848Cf08527175a321fF4B5C5b7e61c46f"
+DEFAULT_AUCTION_CONTRACT = "0x45A7A90b137db756B5d9a3F9425754CcF15f5e56"
 ORDER_TYPES = {
     "Order": [
         {"name": "orderId", "type": "bytes32"},
@@ -434,7 +434,7 @@ def create_app(
 
         if onchain_nonce_fn is not None:
             try:
-                current_nonce = int(onchain_nonce_fn(trader))
+                current_nonce = int(await asyncio.to_thread(onchain_nonce_fn, trader))
             except Exception:
                 log.warning("userNonces lookup failed for %s; accepting order, contract re-checks at settle", trader)
                 current_nonce = None

@@ -80,6 +80,7 @@ export function FaucetModal() {
 
   function refreshBalances(asset: Asset) {
     const targets = asset === "mockUsdc" ? [contracts?.mockUsdc] : [contracts?.carbonCredit1155, faucetAddress];
+    void queryClient.invalidateQueries({ queryKey: ["balance"] });
     void queryClient.invalidateQueries({
       queryKey: ["readContract"],
       predicate: ({ queryKey }) => {
@@ -141,12 +142,16 @@ export function FaucetModal() {
     } catch (cause) {
       const rejected = cause instanceof BaseError && Boolean(cause.walk(error => error instanceof UserRejectedRequestError));
       const unconfirmed = Boolean(hash) && !knownFailure && !replacedByDifferentTransaction;
-      const message = unconfirmed
+      const baseMessage = unconfirmed
         ? "Chưa xác nhận được kết quả. Hãy xem trạng thái giao dịch trên AmoyScan trước khi gửi lại."
         : rejected ? "Bạn đã từ chối giao dịch trong MetaMask."
         : cause instanceof BaseError ? cause.shortMessage
         : cause instanceof Error ? cause.message
         : "Không thể nhận token. Hãy kiểm tra mạng và số dư POL.";
+      const isInternalRpcError = !rejected && !unconfirmed && /internal json-rpc error|-32603/i.test(baseMessage);
+      const message = isInternalRpcError
+        ? `${baseMessage} — RPC MetaMask (thường là drpc) đang lỗi. Hãy mở menu ví ở góc trên và bấm "Cài RPC Amoy (PublicNode)" hoặc đổi RPC sang https://polygon-amoy-bor-rpc.publicnode.com.`
+        : baseMessage;
       if (asset === "evcc" && statusEnabled) void activeStatus.refetch();
       setOperation({ scope, status: unconfirmed ? "unconfirmed" : "error", message, hash });
     } finally {
