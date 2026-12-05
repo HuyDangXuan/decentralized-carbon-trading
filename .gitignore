@@ -3,6 +3,7 @@ __pycache__/
 *.pyo
 *.pyd
 .env
+.sentinel.env
 node_modules/
 cache/
 artifacts/
