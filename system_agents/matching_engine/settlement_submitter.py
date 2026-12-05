@@ -5,12 +5,15 @@ Bot Settlement Submitter (Task P.1): đưa kết quả khớp lệnh của Match
 Luồng: `MatchResult[]` -> payload `MatchedTrade` (đủ hai lệnh đã ký) -> kiểm tra trước (không tốn gas)
 -> `batchSettleTrades` ký bằng ví Operator -> đọc event `TradeSettled` từng giao dịch -> `confirm_settlement`.
 
-Điều cần nhớ về hợp đồng (contracts/CarbonDoubleAuction.sol):
-- `batchSettleTrades` bọc từng trade trong try/catch (dòng 193-198): trade lỗi bị bỏ qua IM LẶNG, giao dịch
-  vẫn thành công. Vì vậy "tx thành công" không có nghĩa mọi trade đã khớp; chỉ event `TradeSettled` là bằng chứng.
-- `tradeHash = keccak256(bidId, askId, matchAmount, clearingPrice)` không có sessionId: khớp lại đúng cặp lệnh,
-  đúng khối lượng và giá ở phiên sau sẽ bị bỏ qua (`TradeAlreadyExecuted`). Bước kiểm tra trước phát hiện việc này.
-- Hợp đồng không kiểm số dư/allowance trước: thiếu allowance làm trade bị bỏ qua. Bot chưa kiểm hai điều này.
+Điều cần nhớ về hợp đồng v2.1 (`batchSettleTrades(uint256 sessionId, MatchedTrade[] trades)`):
+- Mỗi trade chạy trong try/catch: trade lỗi phát `TradeSettlementFailed(sessionId, index, bidId, askId, reason)`,
+  giao dịch vẫn thành công. "tx thành công" không có nghĩa mọi trade đã khớp; `TradeSettled` là bằng chứng
+  thanh toán, `TradeSettlementFailed` là bằng chứng thất bại (lý do là custom error đã mã hóa ABI).
+- `tradeHash = keccak256(abi.encode(sessionId, bidId, askId, matchAmount, clearingPrice))`: cùng cặp lệnh, khối
+  lượng và giá ở phiên khác là trade khác. Bot nộp mỗi batch cho đúng một sessionId (phiên của engine).
+- Hợp đồng không kiểm số dư/allowance trước: bot kiểm trước (tắt bằng `--no-funds-check` để thử đường FAILED).
+
+Chế độ `--watch`: hỏi engine định kỳ, nộp các trade còn `pending` của mọi phiên đã đóng.
 
 Khóa Operator chỉ đọc từ biến môi trường `SETTLEMENT_OPERATOR_PRIVATE_KEY`, không bao giờ được ghi vào repo hay log.
 Logic lõi (payload, kiểm tra trước, đối soát event) chỉ cần `eth-utils`/`eth-account`; `web3` chỉ nạp khi nối RPC thật.
@@ -182,16 +185,67 @@ def _order_tuple(p: Dict[str, Any], name: str) -> Tuple[Any, ...]:
     )
 
 
-def compute_trade_hash(bid_order_id: bytes, ask_order_id: bytes, amount: int, clearing_price: int) -> bytes:
-    """keccak256(abi.encodePacked(bytes32, bytes32, uint128, uint128)), đúng dòng 291-296 của hợp đồng."""
-    return keccak(bid_order_id + ask_order_id + amount.to_bytes(16, "big") + clearing_price.to_bytes(16, "big"))
+def compute_trade_hash(session_id: int, bid_order_id: bytes, ask_order_id: bytes, amount: int,
+                       clearing_price: int) -> bytes:
+    """keccak256(abi.encode(uint256 sessionId, bytes32 bidId, bytes32 askId, uint128 amount, uint128 price)) (v2.1)."""
+    if len(bid_order_id) != 32 or len(ask_order_id) != 32:
+        raise ValueError("order ids must be 32 bytes")
+    return keccak(
+        session_id.to_bytes(32, "big") + bid_order_id + ask_order_id
+        + amount.to_bytes(32, "big") + clearing_price.to_bytes(32, "big")
+    )
+
+
+# Custom error của CarbonDoubleAuction v2.1 (selector = 4 byte đầu keccak của chữ ký), để giải mã `reason`.
+_CONTRACT_ERRORS = [
+    "SignatureExpired(bytes32,uint256,uint256)", "InvalidSignature(bytes32,address,address)",
+    "PriceMismatch(uint128,uint128,uint128)", "OrderAmountExceeded(bytes32,uint128,uint128)",
+    "OrderAlreadyCancelledOrFilled(bytes32)", "SelfTradingNotAllowed(address)",
+    "TokenIdMismatch(uint256,uint256)", "InvalidOrderType(uint8,uint8)", "InvalidMatchAmount()",
+    "TradeAlreadyExecuted(bytes32)", "PaymentTransferFailed()", "EmptyBatchArray()", "ZeroAddressNotAllowed()",
+    "ContractIsPaused()", "UnauthorizedOrderCancel(bytes32,address,address)",
+    # lỗi của OpenZeppelin ERC-20/ERC-1155 khi chuyển token
+    "ERC20InsufficientAllowance(address,uint256,uint256)", "ERC20InsufficientBalance(address,uint256,uint256)",
+    "ERC1155MissingApprovalForAll(address,address)", "ERC1155InsufficientBalance(address,uint256,uint256,uint256)",
+]
+_ERROR_BY_SELECTOR = {keccak(text=sig)[:4]: sig for sig in _CONTRACT_ERRORS}
+
+
+def decode_revert_reason(reason: bytes) -> str:
+    """Tên lỗi dễ đọc từ dữ liệu revert: custom error đã biết, Error(string), Panic(uint256), hoặc hex thô."""
+    if not reason:
+        return "empty revert data"
+    sel, body = reason[:4], reason[4:]
+    if sel in _ERROR_BY_SELECTOR:
+        sig = _ERROR_BY_SELECTOR[sel]
+        types = sig[sig.index("(") + 1:-1]
+        if not types:
+            return sig.split("(")[0]
+        try:
+            from eth_abi import decode
+
+            args = decode(types.split(","), body)
+            shown = ["0x" + a.hex() if isinstance(a, bytes) else str(a) for a in args]
+            return f"{sig.split('(')[0]}({', '.join(shown)})"
+        except Exception:
+            return sig
+    if sel == bytes.fromhex("08c379a0"):
+        try:
+            from eth_abi import decode
+
+            return f"Error({decode(['string'], body)[0]!r})"
+        except Exception:
+            pass
+    if sel == bytes.fromhex("4e487b71") and len(body) == 32:
+        return f"Panic(0x{int.from_bytes(body, 'big'):02x})"
+    return "0x" + reason.hex()
 
 
 @dataclass(frozen=True)
 class PreparedTrade:
     struct: Tuple[Any, ...]  # (bidOrder, askOrder, bidSig, askSig, matchAmount, clearingPrice)
     trade_hash: bytes
-    session_id: Optional[int] = None
+    session_id: int
 
     @property
     def bid(self) -> Tuple[Any, ...]:
@@ -245,11 +299,13 @@ def prepare_trade(payload: Dict[str, Any]) -> PreparedTrade:
         raise SettlementError(f"clearingPrice {price} outside [ask {ask[5]}, bid {bid[5]}]")
     if amount > bid[4] or amount > ask[4]:
         raise SettlementError("matchAmount exceeds an order's signed amount")
-    session_id = payload.get("sessionId")
+    if payload.get("sessionId") is None:
+        raise SettlementError("payload missing sessionId (needed for the v2.1 tradeHash)")
+    session_id = _int(payload["sessionId"], "sessionId", UINT256_MAX)
     return PreparedTrade(
         struct=(bid, ask, bid_sig, ask_sig, amount, price),
-        trade_hash=compute_trade_hash(bid[0], ask[0], amount, price),
-        session_id=session_id if isinstance(session_id, int) else None,
+        trade_hash=compute_trade_hash(session_id, bid[0], ask[0], amount, price),
+        session_id=session_id,
     )
 
 
@@ -272,6 +328,16 @@ def recover_signer(order_tuple: Tuple[Any, ...], signature: bytes, chain_id: int
 
 
 # ----------------------------------------------------------------------------- chain
+@dataclass(frozen=True)
+class FailedEvent:
+    """Một event TradeSettlementFailed: `index` là vị trí trade trong mảng đã gửi."""
+
+    index: int
+    bid_order_id: bytes
+    ask_order_id: bytes
+    reason: bytes
+
+
 @dataclass
 class BatchReceipt:
     tx_hash: str
@@ -280,6 +346,8 @@ class BatchReceipt:
     settled_hashes: List[bytes]  # từ event TradeSettled
     trades_count: Optional[int] = None  # từ BatchSettlementCompleted
     success_count: Optional[int] = None
+    failed: List[FailedEvent] = field(default_factory=list)  # từ TradeSettlementFailed
+    session_id: Optional[int] = None  # từ BatchSettlementCompleted
 
 
 class ChainClient(Protocol):
@@ -297,7 +365,7 @@ class ChainClient(Protocol):
     def payment_allowance(self, owner: str) -> int: ...
     def carbon_balance(self, owner: str, token_id: int) -> int: ...
     def carbon_approved(self, owner: str) -> bool: ...
-    def submit_batch(self, structs: List[Tuple[Any, ...]]) -> BatchReceipt: ...
+    def submit_batch(self, session_id: int, structs: List[Tuple[Any, ...]]) -> BatchReceipt: ...
 
 
 class Web3Chain:
@@ -375,13 +443,13 @@ class Web3Chain:
         return bool(self._tokens()[1].functions.isApprovedForAll(to_checksum_address(owner), self.contract.address).call())
 
     # --- ghi
-    def submit_batch(self, structs: List[Tuple[Any, ...]]) -> BatchReceipt:
+    def submit_batch(self, session_id: int, structs: List[Tuple[Any, ...]]) -> BatchReceipt:
         """Gửi batch và đọc kết quả. Mọi lỗi được đổi thành SettlementError; sau khi đã gửi giao dịch,
         lỗi có `unknown=True` kèm `tx_hash` vì giao dịch có thể vẫn được đào (dùng `--recover-tx`)."""
         w3, addr = self.w3, self.account.address
         tx_hash_hex: Optional[str] = None
         try:
-            fn = self.contract.functions.batchSettleTrades(structs)
+            fn = self.contract.functions.batchSettleTrades(session_id, structs)
             gas = int(fn.estimate_gas({"from": addr}) * self.gas_multiplier)
             priority = max(int(w3.eth.max_priority_fee), self.min_priority_fee)
             base_fee = int(w3.eth.get_block("latest").get("baseFeePerGas", 0))
@@ -424,12 +492,20 @@ class Web3Chain:
         events = self.contract.events
         settled = [bytes(e["args"]["tradeHash"]) for e in events.TradeSettled().process_receipt(receipt, errors=DISCARD)
                    if str(e["address"]).lower() == own]
+        failed = [
+            FailedEvent(int(e["args"]["index"]), bytes(e["args"]["bidOrderId"]), bytes(e["args"]["askOrderId"]),
+                        bytes(e["args"]["reason"]))
+            for e in events.TradeSettlementFailed().process_receipt(receipt, errors=DISCARD)
+            if str(e["address"]).lower() == own
+        ]
         done = [e for e in events.BatchSettlementCompleted().process_receipt(receipt, errors=DISCARD)
                 if str(e["address"]).lower() == own]
         if len(done) != 1:
             raise SettlementError(f"tx {tx_hash}: expected exactly one BatchSettlementCompleted, got {len(done)}", tx_hash, unknown=True)
+        args = done[0]["args"]
         return BatchReceipt(tx_hash, int(receipt["blockNumber"]), int(receipt["gasUsed"]), settled,
-                            int(done[0]["args"]["tradesCount"]), int(done[0]["args"]["successCount"]))
+                            int(args["tradesCount"]), int(args["successCount"]), failed,
+                            int(args["sessionId"]) if "sessionId" in args else None)
 
 
 # ----------------------------------------------------------------------------- submitter
@@ -560,7 +636,8 @@ class SettlementSubmitter:
             return TradeOutcome(None, None, None, None, status, reason, tx_hash)
         return TradeOutcome(t.hash_hex, t.bid_order_id, t.ask_order_id, t.amount, status, reason, tx_hash)
 
-    def settle(self, payloads: Sequence[Dict[str, Any]], on_settled: Optional[OnSettled] = None) -> SettlementReport:
+    def settle(self, payloads: Sequence[Dict[str, Any]], on_settled: Optional[OnSettled] = None,
+               on_failed: Optional[OnSettled] = None) -> SettlementReport:
         report = SettlementReport()
         prepared: List[PreparedTrade] = []
         for p in payloads:
@@ -571,11 +648,16 @@ class SettlementSubmitter:
         accepted, skipped = self.precheck(prepared)
         report.outcomes.extend(skipped)
 
-        for start in range(0, len(accepted), self.batch_size):
-            batch = accepted[start:start + self.batch_size]
-            rest = accepted[start + self.batch_size:]
+        # Mỗi batch chỉ chứa trade của một phiên (sessionId là tham số của batchSettleTrades).
+        batches: List[List[PreparedTrade]] = []
+        for sid in dict.fromkeys(t.session_id for t in accepted):
+            same = [t for t in accepted if t.session_id == sid]
+            batches.extend(same[i:i + self.batch_size] for i in range(0, len(same), self.batch_size))
+
+        for n, batch in enumerate(batches):
+            rest = [t for b in batches[n + 1:] for t in b]
             try:
-                receipt = self.chain.submit_batch([t.struct for t in batch])
+                receipt = self.chain.submit_batch(batch[0].session_id, [t.struct for t in batch])
             except Exception as exc:  # bất kỳ lỗi nào cũng không được làm mất kết quả của các batch trước
                 unknown = bool(getattr(exc, "unknown", False))
                 tx_hash = getattr(exc, "tx_hash", None)
@@ -585,7 +667,7 @@ class SettlementSubmitter:
                 return report
             report.tx_hashes.append(receipt.tx_hash)
             try:
-                self._reconcile(batch, receipt, report, on_settled)
+                self._reconcile(batch, receipt, report, on_settled, on_failed)
             except SettlementInconsistency as exc:
                 self._abort(report, batch, rest, str(exc), TradeStatus.UNKNOWN, receipt.tx_hash)
                 return report
@@ -598,30 +680,42 @@ class SettlementSubmitter:
         report.outcomes.extend(self._outcome(t, TradeStatus.SKIPPED, "not sent: an earlier batch failed") for t in rest)
 
     def _reconcile(self, batch: List[PreparedTrade], receipt: BatchReceipt, report: SettlementReport,
-                   on_settled: Optional[OnSettled]) -> None:
+                   on_settled: Optional[OnSettled], on_failed: Optional[OnSettled] = None) -> None:
+        """Đối soát event với batch đã gửi. Mỗi trade phải có đúng một trong hai: TradeSettled hoặc
+        TradeSettlementFailed (theo index); lệch bất kỳ điều gì -> SettlementInconsistency (kết quả UNKNOWN)."""
         sent = {t.trade_hash for t in batch}
         settled = set(receipt.settled_hashes)
+        tx = receipt.tx_hash
         if not settled <= sent or len(settled) != len(receipt.settled_hashes):
-            raise SettlementInconsistency(f"tx {receipt.tx_hash}: TradeSettled events do not match the trades sent")
+            raise SettlementInconsistency(f"tx {tx}: TradeSettled events do not match the trades sent")
         if receipt.success_count is not None and receipt.success_count != len(settled):
+            raise SettlementInconsistency(f"tx {tx}: successCount {receipt.success_count} != {len(settled)} TradeSettled events")
+        if receipt.trades_count is not None and receipt.trades_count != len(batch):
+            raise SettlementInconsistency(f"tx {tx}: tradesCount {receipt.trades_count} != {len(batch)} trades sent")
+        failed: Dict[int, FailedEvent] = {}
+        for ev in receipt.failed:
+            if not 0 <= ev.index < len(batch) or ev.index in failed:
+                raise SettlementInconsistency(f"tx {tx}: TradeSettlementFailed index {ev.index} out of range or repeated")
+            t = batch[ev.index]
+            if (ev.bid_order_id, ev.ask_order_id) != (t.bid[0], t.ask[0]) or t.trade_hash in settled:
+                raise SettlementInconsistency(f"tx {tx}: TradeSettlementFailed #{ev.index} does not match the trade sent")
+            failed[ev.index] = ev
+        if len(settled) + len(failed) != len(batch):
             raise SettlementInconsistency(
-                f"tx {receipt.tx_hash}: successCount {receipt.success_count} != {len(settled)} TradeSettled events"
-            )
-        for t in batch:
+                f"tx {tx}: {len(settled)} TradeSettled + {len(failed)} TradeSettlementFailed != {len(batch)} trades sent")
+        for i, t in enumerate(batch):
             if t.trade_hash in settled:
-                outcome = self._outcome(t, TradeStatus.SETTLED, None, receipt.tx_hash)
-                report.outcomes.append(outcome)
-                if on_settled is not None:
-                    try:
-                        on_settled(t, outcome)
-                    except Exception as exc:  # tiền đã chuyển: không được mất kết quả vì lỗi ghi nhận
-                        outcome.reason = f"settled on-chain but confirm callback failed: {exc}"
+                outcome = self._outcome(t, TradeStatus.SETTLED, None, tx)
+                callback = on_settled
             else:
-                report.outcomes.append(self._outcome(
-                    t, TradeStatus.FAILED,
-                    "skipped by the contract (try/catch): check buyer USDC allowance/balance, seller token approval",
-                    receipt.tx_hash,
-                ))
+                outcome = self._outcome(t, TradeStatus.FAILED, decode_revert_reason(failed[i].reason), tx)
+                callback = on_failed
+            report.outcomes.append(outcome)
+            if callback is not None:
+                try:
+                    callback(t, outcome)
+                except Exception as exc:  # kết quả on-chain đã chốt: không được mất vì lỗi ghi nhận
+                    outcome.reason = f"{outcome.reason or 'settled on-chain'}; engine callback failed: {exc}"
 
     def settle_session(self, agent: DoubleAuctionAgent, session_id: int) -> SettlementReport:
         """Chế độ trong cùng tiến trình: lấy match của phiên từ `agent` và ghi nhận ngược vào chính nó."""
@@ -656,11 +750,12 @@ def _http(method: str, url: str, api_key: Optional[str], body: Optional[dict] = 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    ap = argparse.ArgumentParser(description="Nộp kết quả khớp lệnh của một phiên lên CarbonDoubleAuction (Polygon Amoy).")
+    ap = argparse.ArgumentParser(description="Nộp kết quả khớp lệnh lên CarbonDoubleAuction v2.1 (Polygon Amoy).")
     ap.add_argument("--api-url", default="http://localhost:8000")
-    ap.add_argument("--session-id", type=int, required=True)
+    ap.add_argument("--session-id", type=int, help="phiên cần nộp (bắt buộc trừ khi --watch)")
     ap.add_argument("--rpc", default=os.environ.get("AMOY_RPC_URL", DEFAULT_RPC_URL))
     ap.add_argument("--contract", default=os.environ.get("AUCTION_CONTRACT_ADDRESS"))
+    ap.add_argument("--abi", default=str(ABI_PATH), help="ABI JSON của CarbonDoubleAuction (mặc định contracts/abis)")
     ap.add_argument("--batch-size", type=int, default=MAX_BATCH_SIZE)
     ap.add_argument("--dry-run", action="store_true", help="chỉ kiểm tra trước (đọc chain), không gửi giao dịch")
     ap.add_argument("--no-funds-check", action="store_true",
@@ -668,7 +763,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ap.add_argument("--allow-contract-traders", action="store_true",
                     help="chấp nhận bên mua có mã (hợp đồng hoặc EIP-7702); mặc định bỏ qua vì hook có thể đốt gas")
     ap.add_argument("--recover-tx", metavar="TX_HASH",
-                    help="không gửi gì: đọc event của giao dịch đã đào rồi báo engine các trade của phiên đã SETTLED")
+                    help="không gửi gì: đọc event của giao dịch đã đào rồi báo engine SETTLED/FAILED")
+    ap.add_argument("--watch", action="store_true", help="chạy liên tục: nộp trade pending của mọi phiên đã đóng")
+    ap.add_argument("--interval", type=float, default=15.0, help="giây giữa hai lần quét ở chế độ --watch")
+    ap.add_argument("--from-session", type=int, default=1, help="--watch bắt đầu quét từ phiên này")
     args = ap.parse_args(argv)
 
     key = os.environ.get(KEY_ENV)
@@ -679,14 +777,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not args.contract:
         print("Thiếu --contract hoặc biến AUCTION_CONTRACT_ADDRESS.", file=sys.stderr)
         return 2
+    if args.session_id is None and not args.watch:
+        print("Cần --session-id hoặc --watch.", file=sys.stderr)
+        return 2
 
-    chain = Web3Chain.from_rpc(args.rpc, args.contract, key)
+    chain = Web3Chain.from_rpc(args.rpc, args.contract, key, abi_path=Path(args.abi))
     print(f"Operator: {chain.account.address} | contract: {chain.contract_address} | chain {chain.chain_id}")
     base = args.api_url.rstrip("/")
-    payloads = _http("GET", f"{base}/api/v1/sessions/{args.session_id}/trades", api_key)["trades"]
-    print(f"Phiên {args.session_id}: {len(payloads)} trade từ engine")
     submitter = SettlementSubmitter(chain, args.batch_size, check_funds=not args.no_funds_check,
                                     allow_contract_traders=args.allow_contract_traders)
+
+    if args.watch:
+        return watch(submitter, base, api_key, args.interval, args.from_session)
+
+    payloads = _http("GET", f"{base}/api/v1/sessions/{args.session_id}/trades", api_key)["trades"]
+    print(f"Phiên {args.session_id}: {len(payloads)} trade từ engine")
 
     if args.dry_run:
         prepared, outcomes = [], []
@@ -706,6 +811,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args.recover_tx:
         return _recover(chain, payloads, args.recover_tx, base, api_key)
 
+    return _settle_and_report(submitter, payloads, base, api_key, args.session_id)
+
+
+def _settle_and_report(submitter: "SettlementSubmitter", payloads: Sequence[Dict[str, Any]], base: str,
+                       api_key: Optional[str], session_id: int) -> int:
     report = submitter.settle(payloads)
     for tx in report.tx_hashes:
         print(f"TxHash: {tx}")
@@ -714,21 +824,71 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print(f"  {o.status.value} {o.trade_hash}{suffix}")
     # Ghi nhận cả khi có lỗi ở batch sau: trade đã SETTLED ở batch trước là tiền đã chuyển thật.
     confirmed = _confirm(base, api_key, [o for o in report.outcomes if o.status == TradeStatus.SETTLED])
+    reported = _report_failed(base, api_key, [o for o in report.outcomes if o.status == TradeStatus.FAILED and o.tx_hash])
     if report.error:
         print(f"LỖI: {report.error}", file=sys.stderr)
         unknown = [o for o in report.outcomes if o.status == TradeStatus.UNKNOWN and o.tx_hash]
         if unknown:
-            print(f"Kết quả chưa xác định; kiểm tra bằng: --session-id {args.session_id} --recover-tx {unknown[0].tx_hash}",
+            print(f"Kết quả chưa xác định; kiểm tra bằng: --session-id {session_id} --recover-tx {unknown[0].tx_hash}",
                   file=sys.stderr)
     bad = report.error or report.count(TradeStatus.FAILED) or report.count(TradeStatus.UNKNOWN)
-    return 1 if bad or not confirmed else 0
+    return 1 if bad or not confirmed or not reported else 0
+
+
+def watch(submitter: "SettlementSubmitter", base: str, api_key: Optional[str], interval: float,
+          from_session: int = 1, max_rounds: Optional[int] = None, sleep: Callable[[float], None] = None) -> int:
+    """Quét định kỳ: với mỗi phiên đã đóng còn match `pending`, nộp đúng các trade pending đó.
+
+    Phiên không còn match pending được ghi nhớ và không hỏi lại. Trade đã gửi nhưng chưa rõ kết quả vẫn
+    pending ở engine; lần quét sau bước kiểm tra trước (executedTrades) sẽ bỏ nó nếu đã được thanh toán.
+    """
+    import time as _time
+
+    sleep = sleep or _time.sleep
+    done: set = set()
+    rounds = 0
+    while max_rounds is None or rounds < max_rounds:
+        rounds += 1
+        try:
+            last = int(_http("GET", f"{base}/api/v1/sessions/current", api_key)["last_session_id"])
+            for sid in range(from_session, last + 1):
+                if sid in done:
+                    continue
+                try:
+                    matches = _http("GET", f"{base}/api/v1/sessions/{sid}/matches", api_key)["matches"]
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 404:  # phiên không tồn tại (engine restart không lưu) -> bỏ
+                        done.add(sid)
+                        continue
+                    raise
+                pending = {m["tradeHash"].lower() for m in matches
+                           if m.get("tradeHash") and m.get("settlement_status", "pending") == "pending"}
+                if not pending:
+                    done.add(sid)
+                    continue
+                payloads = []
+                for p in _http("GET", f"{base}/api/v1/sessions/{sid}/trades", api_key)["trades"]:
+                    try:
+                        if prepare_trade(p).hash_hex in pending:
+                            payloads.append(p)
+                    except SettlementError:
+                        continue
+                print(f"[watch] phiên {sid}: {len(payloads)} trade pending -> nộp", flush=True)
+                if payloads:
+                    _settle_and_report(submitter, payloads, base, api_key, sid)
+        except Exception as exc:  # lỗi mạng/engine không được dừng daemon
+            print(f"[watch] lỗi vòng quét: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        if max_rounds is None or rounds < max_rounds:
+            sleep(interval)
+    return 0
 
 
 def _confirm(base: str, api_key: Optional[str], settled: Sequence[TradeOutcome]) -> bool:
     """Báo engine các trade đã SETTLED. Trả False nếu việc báo thất bại (tiền đã chuyển nhưng engine chưa biết)."""
     if not settled:
         return True
-    items = [{"tradeHash": o.trade_hash, "bidOrderId": o.bid_order_id, "askOrderId": o.ask_order_id, "amount": o.amount}
+    items = [{"tradeHash": o.trade_hash, "bidOrderId": o.bid_order_id, "askOrderId": o.ask_order_id, "amount": o.amount,
+              "txHash": o.tx_hash}
              for o in settled]
     try:
         _http("POST", f"{base}/api/v1/settlements/confirm", api_key, {"settlements": items})
@@ -743,11 +903,28 @@ def _confirm(base: str, api_key: Optional[str], settled: Sequence[TradeOutcome])
     return True
 
 
+def _report_failed(base: str, api_key: Optional[str], failed: Sequence[TradeOutcome]) -> bool:
+    """Báo engine các trade có event TradeSettlementFailed, để match chuyển sang FAILED thay vì treo pending."""
+    if not failed:
+        return True
+    items = [{"tradeHash": o.trade_hash, "reason": o.reason or "unknown", "txHash": o.tx_hash} for o in failed]
+    try:
+        _http("POST", f"{base}/api/v1/settlements/fail", api_key, {"failures": items})
+    except (urllib.error.HTTPError, OSError) as exc:
+        print(f"LỖI: không báo được {len(items)} trade FAILED về engine: {exc}", file=sys.stderr)
+        return False
+    print(f"Đã báo {len(items)} trade FAILED về engine")
+    return True
+
+
 def _recover(chain: "Web3Chain", payloads: Sequence[Dict[str, Any]], tx_hash: str, base: str,
              api_key: Optional[str]) -> int:
-    """Khôi phục sau khi mất kết quả của một giao dịch: đọc event TradeSettled của tx rồi báo engine."""
+    """Khôi phục sau khi mất kết quả một giao dịch: đọc TradeSettled/TradeSettlementFailed rồi báo engine.
+
+    Trade FAILED được nhận diện bằng (bidId, askId) của event và sessionId của BatchSettlementCompleted.
+    """
     receipt = chain.receipt_for(tx_hash)
-    by_hash = {}
+    by_hash: Dict[bytes, PreparedTrade] = {}
     for p in payloads:
         try:
             t = prepare_trade(p)
@@ -756,10 +933,19 @@ def _recover(chain: "Web3Chain", payloads: Sequence[Dict[str, Any]], tx_hash: st
         by_hash[t.trade_hash] = t
     settled = [by_hash[h] for h in receipt.settled_hashes if h in by_hash]
     foreign = len(receipt.settled_hashes) - len(settled)
+    failed: List[TradeOutcome] = []
+    for ev in receipt.failed:
+        cands = [t for t in by_hash.values() if (t.bid[0], t.ask[0]) == (ev.bid_order_id, ev.ask_order_id)
+                 and (receipt.session_id is None or t.session_id == receipt.session_id)]
+        if len(cands) == 1:
+            failed.append(SettlementSubmitter._outcome(cands[0], TradeStatus.FAILED, decode_revert_reason(ev.reason), tx_hash))
     print(f"Tx {tx_hash}: {len(receipt.settled_hashes)} TradeSettled, {len(settled)} thuộc phiên này"
-          + (f", {foreign} không thuộc phiên này (bỏ qua)" if foreign else ""))
+          + (f", {foreign} không thuộc phiên này (bỏ qua)" if foreign else "")
+          + f"; {len(receipt.failed)} TradeSettlementFailed, {len(failed)} thuộc phiên này")
     outcomes = [SettlementSubmitter._outcome(t, TradeStatus.SETTLED, None, tx_hash) for t in settled]
-    return 0 if _confirm(base, api_key, outcomes) else 1
+    ok = _confirm(base, api_key, outcomes)
+    ok = _report_failed(base, api_key, failed) and ok
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

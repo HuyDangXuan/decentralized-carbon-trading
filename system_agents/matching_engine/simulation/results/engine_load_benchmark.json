@@ -1,0 +1,80 @@
+{
+  "generated_at": "2026-12-05T02:40:42+0700",
+  "machine": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "python": "3.12.10",
+    "processor": "Intel64 Family 6 Model 154 Stepping 3, GenuineIntel",
+    "cpu_count": 16,
+    "eth_keys_backend": "NativeECCBackend"
+  },
+  "params": {
+    "sizes": "1000,5000,10000",
+    "repeats": 5,
+    "api_orders": 2000,
+    "concurrency": 20,
+    "seed": 20261204,
+    "out": "D:\\uni\\phi-sprint\\system_agents\\matching_engine\\simulation\\results\\engine_load_benchmark.json"
+  },
+  "matching": [
+    {
+      "orders": 1000,
+      "repeats": 5,
+      "median_total_s": 0.03432969999994384,
+      "median_submit_s": 0.0018856000024243258,
+      "median_match_s": 0.031954100002622,
+      "orders_per_second": 29129.29620712199,
+      "matches_last_run": 501
+    },
+    {
+      "orders": 5000,
+      "repeats": 5,
+      "median_total_s": 0.678161399999226,
+      "median_submit_s": 0.01480210000227089,
+      "median_match_s": 0.6619996999979776,
+      "orders_per_second": 7372.876132445324,
+      "matches_last_run": 2418
+    },
+    {
+      "orders": 10000,
+      "repeats": 5,
+      "median_total_s": 2.4605609999998705,
+      "median_submit_s": 0.02621460000227671,
+      "median_match_s": 2.425802499998099,
+      "orders_per_second": 4064.1138342030645,
+      "matches_last_run": 4935
+    }
+  ],
+  "api_post_orders": [
+    {
+      "mode": "sequential",
+      "concurrency": 1,
+      "requests": 2000,
+      "status_codes": {
+        "201": 2000
+      },
+      "p50_ms": 22.241899998334702,
+      "p95_ms": 27.634300000499934,
+      "p99_ms": 30.59190000203671,
+      "max_ms": 46.575800002756296,
+      "mean_ms": 22.278206450011567,
+      "throughput_rps": 44.72578723831479
+    },
+    {
+      "mode": "concurrent",
+      "concurrency": 20,
+      "requests": 2000,
+      "status_codes": {
+        "201": 2000
+      },
+      "p50_ms": 317.71669999943697,
+      "p95_ms": 412.1612999988429,
+      "p99_ms": 553.2328999979654,
+      "max_ms": 1202.6793000004545,
+      "mean_ms": 327.798013900001,
+      "throughput_rps": 60.55352528500219
+    }
+  ],
+  "nfr01_orders_per_second_ge_1000": true,
+  "nfr03_p95_le_150ms": false,
+  "notes": "Phần 2 đo qua HTTP thật tới uvicorn 1 worker, gồm ecrecover + Oracle + ghi SQLite (WAL). Không gồm kiểm nonce on-chain (WEB3_RPC_URL tắt) vì phụ thuộc độ trễ RPC."
+}

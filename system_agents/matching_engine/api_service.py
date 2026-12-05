@@ -11,6 +11,9 @@ Endpoint (tiền tố `/api/v1`):
 - GET    /sessions/{sessionId}/matches
 - GET    /sessions/{sessionId}/trades dành cho bot settlement: mỗi match kèm hai lệnh đã ký (MatchedTrade)
 - POST   /settlements/confirm         bot báo các trade đã có event TradeSettled; engine ghi `settled_amount`
+- POST   /settlements/fail            bot báo các trade có event TradeSettlementFailed; match chuyển FAILED
+- GET    /orders?trader=&tokenId=     mọi lệnh của một ví
+- GET    /oracle/corridor/{tokenId}   dải giá Oracle (FR-05)
 - WS     /ws/orderbook/{tokenId}     snapshot khi kết nối, rồi orderbook.update / match.executed
 
 Chạy thử:  uvicorn api_service:app --reload   (Swagger UI ở /docs)
@@ -20,8 +23,10 @@ Giới hạn của bản mock (chưa có trong spec hoặc chưa nối blockchai
   AUTO_SCHEDULER_ENABLED=true để tự đóng phiên mỗi SESSION_CYCLE_SECONDS (cutoff 90% chu kỳ).
   POST /sessions/run vẫn dùng được để kích hoạt thủ công.
 - GET /orders?trader=&tokenId= trả mọi lệnh của ví; /sessions/{id}/matches có settlement_status/tx_hash/failure_reason.
-- Chữ ký `CancelRequest` (định dạng và domain) CHƯA được nhóm chốt; dùng cùng domain với `Order`.
-- Chưa kiểm dải giá Oracle (mã 422), số dư/allowance, nonce và trạng thái hủy on-chain.
+- `CancelRequest(bytes32 orderId, uint256 cancelNonce, uint256 deadline)` theo roadmap Giai đoạn 3, cùng domain
+  với `Order` (cho phép chainId/verifyingContract như POST /orders); nhận cả `cancel_nonce` và `cancelNonce`.
+- Dải giá Oracle (422 PRICE_OUT_OF_BOUNDS) bật mặc định ở app chạy thật; GET /oracle/corridor/{tokenId}.
+  Nonce < userNonces on-chain bị từ chối khi đặt WEB3_RPC_URL. Chưa kiểm số dư/allowance và hủy on-chain.
 - `verifyingContract` lấy từ biến môi trường AUCTION_CONTRACT_ADDRESS (mặc định địa chỉ 0).
 - `time_in_force` chưa nằm trong struct được ký (điểm Đ5 chưa chốt với Đức), nên người gửi
   lệnh không bị ràng buộc bởi chữ ký về GTC/IOC.
@@ -34,6 +39,7 @@ import hmac
 import logging
 import os
 import re
+import sys
 import time
 from typing import Any, Callable, Dict, List, Literal, Optional, Set, Tuple
 
@@ -49,6 +55,11 @@ from auction_agent import ACTIVE_STATUSES, DoubleAuctionAgent, OrderStatus
 from order_book import MatchResult, Order, OrderType
 from persistence import EngineStore
 from settlement_submitter import SettlementError, compute_trade_hash, is_low_s, trade_payload
+
+_ORACLE_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "oracle_agent")
+if _ORACLE_DIR not in sys.path:
+    sys.path.insert(0, _ORACLE_DIR)
+from oracle_agent import CarbonOracleAgent  # noqa: E402
 
 log = logging.getLogger("matching_engine")
 DEFAULT_CYCLE_SECONDS = 300  # ADR-001 demo: 5 phút; production 900
@@ -138,9 +149,29 @@ class PlaceOrderRequest(BaseModel):
 
 
 class CancelOrderRequest(BaseModel):
+    """Chữ ký EIP-712 `CancelRequest(bytes32 orderId, uint256 cancelNonce, uint256 deadline)` của trader.
+
+    Nhận cả snake_case (`cancel_nonce`) lẫn camelCase (`cancelNonce`) của frontend. `trader` không bắt buộc;
+    nếu gửi thì phải trùng trader của lệnh.
+    """
+
     signature: str
     cancel_nonce: int = Field(ge=0, le=UINT256_MAX)
     deadline: int = Field(gt=0, le=UINT256_MAX)
+    trader: Optional[str] = None
+    chain_id: Optional[int] = None
+    verifying_contract: Optional[str] = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_input(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            data = dict(data)
+            for camel, snake in (("cancelNonce", "cancel_nonce"), ("chainId", "chain_id"),
+                                 ("verifyingContract", "verifying_contract")):
+                if snake not in data and camel in data:
+                    data[snake] = data.pop(camel)
+        return data
 
 
 class RunSessionRequest(BaseModel):
@@ -152,10 +183,21 @@ class SettlementItem(BaseModel):
     bidOrderId: str
     askOrderId: str
     amount: int = Field(gt=0, le=UINT128_MAX)
+    txHash: Optional[str] = None
 
 
 class ConfirmSettlementsRequest(BaseModel):
     settlements: list[SettlementItem]
+
+
+class FailureItem(BaseModel):
+    tradeHash: str
+    reason: str = Field(max_length=500)
+    txHash: Optional[str] = None
+
+
+class FailSettlementsRequest(BaseModel):
+    failures: list[FailureItem]
 
 
 def _recover(domain: dict, types: dict, message: dict, signature: str) -> str:
@@ -174,6 +216,9 @@ class _ConnectionManager:
     async def connect(self, token_id: int, ws: WebSocket) -> None:
         await ws.accept()
         self._subs.setdefault(token_id, set()).add(ws)
+
+    def has_subscribers(self, token_id: int) -> bool:
+        return bool(self._subs.get(token_id))
 
     def disconnect(self, token_id: int, ws: WebSocket) -> None:
         self._subs.get(token_id, set()).discard(ws)
@@ -196,10 +241,15 @@ def create_app(
     auto_scheduler: bool = False,
     cycle_seconds: int = DEFAULT_CYCLE_SECONDS,
     scheduler_poll_seconds: float = 1.0,
+    oracle: Optional[CarbonOracleAgent] = None,
+    onchain_nonce_fn: Optional[Callable[[str], int]] = None,
 ) -> FastAPI:
     """
     db_path: None = chỉ trong bộ nhớ (như cũ); đường dẫn file = lưu SQLite (WAL) và khôi phục khi khởi động.
     auto_scheduler: bật task nền tự đóng phiên tại mốc cutoff (90% chu kỳ) của mỗi chu kỳ `cycle_seconds`.
+    oracle: nếu có, POST /orders từ chối giá ngoài dải (HTTP 422 PRICE_OUT_OF_BOUNDS). None = không kiểm.
+    onchain_nonce_fn: trader -> userNonces on-chain; lệnh có nonce nhỏ hơn bị từ chối (409 NONCE_INVALIDATED).
+      Lỗi RPC không chặn đặt lệnh (chỉ ghi log), vì hợp đồng vẫn kiểm lại khi settle.
     """
     if cycle_seconds < 10:
         raise ValueError(f"cycle_seconds must be >= 10, got {cycle_seconds}")
@@ -228,11 +278,17 @@ def create_app(
         if admin_key is not None and not hmac.compare_digest((x_api_key or "").encode(), admin_key.encode()):
             raise HTTPException(401, "missing or wrong X-API-Key")
 
+    # tradeHash -> (tx_hash, reason) của trade có event TradeSettlementFailed (bản trong bộ nhớ; có DB thì lưu thêm ở DB)
+    failed_trades: Dict[str, Tuple[Optional[str], str]] = {}
+    settled_tx: Dict[str, Optional[str]] = {}
+
     def _trade_hash(m: MatchResult) -> Optional[str]:
-        """tradeHash theo công thức hợp đồng hiện tại; None nếu order_id không phải bytes32."""
+        """tradeHash v2.1 (có sessionId); None nếu order_id không phải bytes32 hoặc match thiếu session_id."""
+        if m.session_id is None:
+            return None
         try:
-            h = compute_trade_hash(bytes.fromhex(m.bid_order_id[2:]), bytes.fromhex(m.ask_order_id[2:]),
-                                   m.amount, int(m.clearing_price))
+            h = compute_trade_hash(int(m.session_id), bytes.fromhex(m.bid_order_id[2:]),
+                                   bytes.fromhex(m.ask_order_id[2:]), m.amount, int(m.clearing_price))
         except ValueError:
             return None
         return "0x" + h.hex()
@@ -295,6 +351,8 @@ def create_app(
         return [{"loc": list(e["loc"]), "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
 
     async def _push_book(token_id: int) -> None:
+        if not manager.has_subscribers(token_id):
+            return  # snapshot quét toàn sổ (O(N)); không ai nghe thì bỏ qua
         await manager.broadcast(
             token_id, {"event": "orderbook.update", "tokenId": token_id, "data": agent.snapshot(token_id)}
         )
@@ -363,6 +421,30 @@ def create_app(
         except KeyError:
             pass
 
+        if oracle is not None:
+            check = oracle.inspect_order_price_micro(p.pricePerUnit, token_id=p.tokenId)
+            if not check["valid"]:
+                return JSONResponse(status_code=422, content={
+                    "error_code": "PRICE_OUT_OF_BOUNDS",
+                    "detail": check["detail"],
+                    "floor_micro_usdc": check["floor_micro_usdc"],
+                    "ceiling_micro_usdc": check["ceiling_micro_usdc"],
+                    "reference_micro_usdc": check["reference_micro_usdc"],
+                })
+
+        if onchain_nonce_fn is not None:
+            try:
+                current_nonce = int(onchain_nonce_fn(trader))
+            except Exception:
+                log.warning("userNonces lookup failed for %s; accepting order, contract re-checks at settle", trader)
+                current_nonce = None
+            if current_nonce is not None and p.nonce < current_nonce:
+                return JSONResponse(status_code=409, content={
+                    "error_code": "NONCE_INVALIDATED",
+                    "detail": f"order nonce {p.nonce} < on-chain userNonces {current_nonce} (trader đã incrementNonce)",
+                    "onchain_nonce": current_nonce,
+                })
+
         order = Order(
             order_id=order_id,
             trader_id=trader,
@@ -391,11 +473,18 @@ def create_app(
         if req.deadline <= now_fn():
             raise HTTPException(400, "cancel request deadline already passed")
         trader = record.order.trader_id
+        if req.trader is not None and req.trader.lower() != trader:
+            raise HTTPException(403, "trader does not own this order")
 
         if verify_signatures:
             message = {"orderId": order_id, "cancelNonce": req.cancel_nonce, "deadline": req.deadline}
+            cancel_domain = dict(domain)
+            if req.chain_id:
+                cancel_domain["chainId"] = req.chain_id
+            if req.verifying_contract:
+                cancel_domain["verifyingContract"] = req.verifying_contract
             try:
-                signer = _recover(domain, CANCEL_TYPES, message, req.signature)
+                signer = _recover(cancel_domain, CANCEL_TYPES, message, req.signature)
             except ValueError:
                 raise HTTPException(401, "invalid signature")
             if signer != trader:
@@ -439,6 +528,13 @@ def create_app(
             return _order_view(order_id.lower())
         except KeyError:
             raise HTTPException(404, "order not found")
+
+    corridor_oracle = oracle or CarbonOracleAgent()
+
+    @app.get("/api/v1/oracle/corridor/{token_id}")
+    async def oracle_corridor(token_id: int) -> dict:
+        """Dải giá tham chiếu để frontend cảnh báo trước khi ký. `enforced` = engine có chặn giá ngoài dải không."""
+        return {**corridor_oracle.get_price_corridor_micro(token_id=token_id), "enforced": oracle is not None}
 
     @app.get("/api/v1/orderbook/{token_id}")
     async def get_orderbook(token_id: int) -> dict:
@@ -526,8 +622,12 @@ def create_app(
             row = rows[i] if i < len(rows) else None
             if row is not None:
                 status, tx_hash, reason = row["settlement_status"], row["tx_hash"], row["failure_reason"]
+            elif h in confirmed_hashes:
+                status, tx_hash, reason = "SETTLED", settled_tx.get(h), None
+            elif h in failed_trades:
+                status, (tx_hash, reason) = "FAILED", failed_trades[h]
             else:
-                status, tx_hash, reason = ("SETTLED" if h in confirmed_hashes else "PENDING"), None, None
+                status, tx_hash, reason = "PENDING", None, None
             out.append({
                 "bidOrderId": m.bid_order_id,
                 "askOrderId": m.ask_order_id,
@@ -586,6 +686,7 @@ def create_app(
                 raise HTTPException(409, f"tradeHash {trade_hash} does not match any match made by the engine")
             seen_now.add(trade_hash)
             planned.append((trade_hash, bid_id, ask_id, item.amount))
+            settled_tx[trade_hash] = item.txHash
         extra: Dict[str, int] = {}
         for _, bid_id, ask_id, amount in planned:
             for order_id in (bid_id, ask_id):
@@ -598,13 +699,39 @@ def create_app(
             agent.confirm_settlement(bid_id, amount)
             agent.confirm_settlement(ask_id, amount)
             confirmed_hashes.add(trade_hash)
+        for trade_hash, *_ in planned:
+            failed_trades.pop(trade_hash, None)  # thử lại sau FAILED rồi thành công
         if store and planned:
             store.save_orders([agent.get_order(o) for o in extra])
-            store.mark_settled([p[0] for p in planned])
+            for trade_hash, *_ in planned:
+                store.mark_settled([trade_hash], settled_tx.get(trade_hash))
             store.set_meta("confirmed_hashes", sorted(confirmed_hashes))
         for token_id in {agent.get_order(o).order.token_id for o in extra}:
             await _push_book(token_id)
         return {"accepted": len(planned), "duplicated": duplicated}
+
+    @app.post("/api/v1/settlements/fail")
+    async def fail_settlements(req: FailSettlementsRequest, x_api_key: Optional[str] = Header(default=None)) -> dict:
+        """Bot báo các trade có event TradeSettlementFailed. Trade đã SETTLED thì giữ nguyên (bỏ qua)."""
+        _require_admin(x_api_key)
+        known = _known_trades()
+        for item in req.failures:
+            h = item.tradeHash.lower()
+            if not BYTES32_RE.match(h):
+                raise HTTPException(400, "tradeHash must be 0x + 64 hex characters")
+            if h not in known:
+                raise HTTPException(409, f"tradeHash {h} does not match any match made by the engine")
+        marked = ignored = 0
+        for item in req.failures:
+            h = item.tradeHash.lower()
+            if h in confirmed_hashes:
+                ignored += 1
+                continue
+            failed_trades[h] = (item.txHash, item.reason)
+            if store:
+                store.mark_failed(h, item.reason, item.txHash)
+            marked += 1
+        return {"failed": marked, "ignored_already_settled": ignored}
 
     @app.websocket("/ws/orderbook/{token_id}")
     async def ws_orderbook(ws: WebSocket, token_id: int) -> None:
@@ -625,12 +752,34 @@ def create_app(
 # Không đặt biến này thì các endpoint đó mở công khai (chỉ dùng khi chạy thử cục bộ).
 # ENGINE_DB_PATH: file SQLite (vd data/matching_engine.db); không đặt = chỉ trong bộ nhớ.
 # AUTO_SCHEDULER_ENABLED=true bật tự đóng phiên; SESSION_CYCLE_SECONDS=300 (demo) hoặc 900 (production).
+def _nonce_fn_from_env() -> Optional[Callable[[str], int]]:
+    """WEB3_RPC_URL đặt -> đọc `userNonces(trader)` của hợp đồng đấu giá; không đặt -> bỏ kiểm."""
+    rpc = os.environ.get("WEB3_RPC_URL")
+    if not rpc:
+        return None
+    from web3 import Web3  # import muộn: chỉ cần khi bật kiểm nonce on-chain
+
+    w3 = Web3(Web3.HTTPProvider(rpc, request_kwargs={"timeout": 5}))
+    abi = [{"name": "userNonces", "type": "function", "stateMutability": "view",
+            "inputs": [{"name": "", "type": "address"}], "outputs": [{"name": "", "type": "uint256"}]}]
+    contract = w3.eth.contract(
+        address=Web3.to_checksum_address(os.environ.get("AUCTION_CONTRACT_ADDRESS", DEFAULT_AUCTION_CONTRACT)),
+        abi=abi,
+    )
+    return lambda trader: contract.functions.userNonces(Web3.to_checksum_address(trader)).call()
+
+
+# ORACLE_CHECK_ENABLED=false tắt chặn giá ngoài dải (mặc định bật, ±ORACLE_DEVIATION_PCT, mặc định 0.20).
+# WEB3_RPC_URL: bật kiểm nonce lệnh >= userNonces on-chain.
 def _app_from_env() -> FastAPI:
     db_path = os.environ.get("ENGINE_DB_PATH") or None
     if db_path and db_path != ":memory:":
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
+    oracle_on = os.environ.get("ORACLE_CHECK_ENABLED", "true").strip().lower() not in ("0", "false", "no")
     return create_app(
         admin_key=os.environ.get("MATCHING_API_KEY") or None,
+        oracle=CarbonOracleAgent() if oracle_on else None,
+        onchain_nonce_fn=_nonce_fn_from_env(),
         db_path=db_path,
         auto_scheduler=os.environ.get("AUTO_SCHEDULER_ENABLED", "").strip().lower() in ("1", "true", "yes"),
         cycle_seconds=int(os.environ.get("SESSION_CYCLE_SECONDS", DEFAULT_CYCLE_SECONDS)),

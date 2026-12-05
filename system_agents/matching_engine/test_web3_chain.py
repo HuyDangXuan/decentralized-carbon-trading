@@ -82,7 +82,7 @@ class TestWeb3Chain(unittest.TestCase):
         # 1. submit_batch lỗi ở bước dựng giao dịch: ném SettlementError (unknown=False, tx_hash=None)
         self.fn.estimate_gas.side_effect = ValueError("execution reverted: out of gas")
         with self.assertRaises(SettlementError) as ctx:
-            self.chain.submit_batch([("dummy_struct",)])
+            self.chain.submit_batch(1, [("dummy_struct",)])
         self.assertFalse(ctx.exception.unknown)
         self.assertIsNone(ctx.exception.tx_hash)
         self.w3.eth.send_raw_transaction.assert_not_called()
@@ -91,7 +91,7 @@ class TestWeb3Chain(unittest.TestCase):
         # 2a. Lỗi sau khi gửi: wait_for_transaction_receipt ném TimeoutError
         self.w3.eth.wait_for_transaction_receipt.side_effect = TimeoutError("timeout waiting for receipt")
         with self.assertRaises(SettlementError) as ctx:
-            self.chain.submit_batch([("dummy_struct",)])
+            self.chain.submit_batch(1, [("dummy_struct",)])
         self.assertTrue(ctx.exception.unknown)
         self.assertEqual(ctx.exception.tx_hash, self.expected_tx_hash)
         self.assertTrue(ctx.exception.tx_hash.startswith("0x"))
@@ -100,7 +100,7 @@ class TestWeb3Chain(unittest.TestCase):
         # 2b. Lỗi khi gửi: send_raw_transaction ném ConnectionError
         self.w3.eth.send_raw_transaction.side_effect = ConnectionError("RPC connection reset")
         with self.assertRaises(SettlementError) as ctx:
-            self.chain.submit_batch([("dummy_struct",)])
+            self.chain.submit_batch(1, [("dummy_struct",)])
         self.assertTrue(ctx.exception.unknown)
         self.assertIsNone(ctx.exception.tx_hash)
 
@@ -108,7 +108,7 @@ class TestWeb3Chain(unittest.TestCase):
         # 3. Biên nhận status == 0: SettlementError với unknown == False và tx_hash đúng
         self.w3.eth.wait_for_transaction_receipt.return_value = {"status": 0, "blockNumber": 500, "gasUsed": 30000}
         with self.assertRaises(SettlementError) as ctx:
-            self.chain.submit_batch([("dummy_struct",)])
+            self.chain.submit_batch(1, [("dummy_struct",)])
         self.assertFalse(ctx.exception.unknown)
         self.assertEqual(ctx.exception.tx_hash, self.expected_tx_hash)
         self.assertIn("reverted", str(ctx.exception))
@@ -124,7 +124,8 @@ class TestWeb3Chain(unittest.TestCase):
             {"args": {"tradesCount": 2, "successCount": 2}, "address": DUMMY_CONTRACT}
         ]
 
-        receipt = self.chain.submit_batch([("struct1",), ("struct2",)])
+        receipt = self.chain.submit_batch(7, [("struct1",), ("struct2",)])
+        self.contract.functions.batchSettleTrades.assert_called_with(7, [("struct1",), ("struct2",)])
 
         self.fn.build_transaction.assert_called_once()
         tx_args = self.fn.build_transaction.call_args[0][0]
@@ -286,7 +287,7 @@ class TestSettlementCliFunctions(unittest.TestCase):
         self.assertIn("settlements", body)
         self.assertEqual(len(body["settlements"]), 1)
         item = body["settlements"][0]
-        self.assertEqual(set(item.keys()), {"tradeHash", "bidOrderId", "askOrderId", "amount"})
+        self.assertEqual(set(item.keys()), {"tradeHash", "bidOrderId", "askOrderId", "amount", "txHash"})
         self.assertEqual(item["tradeHash"], "0x" + "11" * 32)
         self.assertEqual(item["bidOrderId"], "0x" + "01" * 32)
         self.assertEqual(item["askOrderId"], "0x" + "02" * 32)

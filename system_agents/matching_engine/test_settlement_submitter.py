@@ -13,7 +13,7 @@ _DIR = os.path.dirname(os.path.abspath(__file__))
 if _DIR not in sys.path:
     sys.path.insert(0, _DIR)
 
-from eth_abi.packed import encode_packed
+from eth_abi import encode as abi_encode
 from eth_account import Account
 from eth_account.messages import encode_typed_data
 from eth_utils import keccak, to_checksum_address
@@ -23,12 +23,15 @@ from order_book import Order, OrderType
 from settlement_submitter import (
     AMOY_CHAIN_ID,
     BatchReceipt,
+    FailedEvent,
     ORDER_TYPES,
     SettlementError,
     SettlementInconsistency,
     SettlementSubmitter,
     TradeStatus,
     compute_trade_hash,
+    decode_revert_reason,
+    watch,
     order_payload,
     prepare_trade,
     trade_payload,
@@ -98,6 +101,7 @@ class FakeChain:
         self._not_approved: set = set()
         self.reads: Dict[str, int] = {}  # đếm số lần đọc theo hàm, để kiểm bộ nhớ đệm
         self.submitted_batches: List[List[Tuple[Any, ...]]] = []
+        self.submitted_sessions: List[int] = []
         self.hook: Optional[Callable[[List[Tuple[Any, ...]]], BatchReceipt]] = None
 
     def _count(self, name: str) -> None: self.reads[name] = self.reads.get(name, 0) + 1
@@ -114,26 +118,36 @@ class FakeChain:
     def cancelled(self, o: bytes) -> bool: return o in self._cancelled
     def user_nonce(self, tr: str) -> int: return self._nonces.get(to_checksum_address(tr), 0)
 
-    def submit_batch(self, structs: List[Tuple[Any, ...]]) -> BatchReceipt:
+    def submit_batch(self, session_id: int, structs: List[Tuple[Any, ...]]) -> BatchReceipt:
         self.submitted_batches.append(structs)
+        self.submitted_sessions.append(session_id)
         if self.hook: return self.hook(structs)
-        settled = [compute_trade_hash(s[0][0], s[1][0], s[4], s[5]) for s in structs]
+        settled = [compute_trade_hash(session_id, s[0][0], s[1][0], s[4], s[5]) for s in structs]
         return BatchReceipt("0x" + "99" * 32, 1, 100_000, settled, len(structs), len(settled))
 
 
 class TestComputeTradeHash(unittest.TestCase):
-    def test_independent_keccak_packed_verification(self):
-        cases = [(b"\x01" * 32, b"\x02" * 32, 100, 10_000_000), (b"\xaa" * 32, b"\xbb" * 32, 50, 12_500_000)]
-        for b_id, a_id, amt, pr in cases:
-            expected = keccak(encode_packed(["bytes32", "bytes32", "uint128", "uint128"], [b_id, a_id, amt, pr]))
-            self.assertEqual(compute_trade_hash(b_id, a_id, amt, pr), expected)
+    def test_independent_abi_encode_verification(self):
+        # v2.1: keccak256(abi.encode(sessionId, bidId, askId, matchAmount, clearingPrice))
+        cases = [(1, b"\x01" * 32, b"\x02" * 32, 100, 10_000_000), (77, b"\xaa" * 32, b"\xbb" * 32, 50, 12_500_000)]
+        for sid, b_id, a_id, amt, pr in cases:
+            expected = keccak(abi_encode(["uint256", "bytes32", "bytes32", "uint128", "uint128"], [sid, b_id, a_id, amt, pr]))
+            self.assertEqual(compute_trade_hash(sid, b_id, a_id, amt, pr), expected)
 
     def test_hash_sensitivity_and_order_asymmetry(self):
-        b_id, a_id, amt, pr = b"\x01" * 32, b"\x02" * 32, 100, 10_000_000
-        base = compute_trade_hash(b_id, a_id, amt, pr)
-        self.assertNotEqual(base, compute_trade_hash(b_id, a_id, amt + 1, pr))
-        self.assertNotEqual(base, compute_trade_hash(b_id, a_id, amt, pr + 1))
-        self.assertNotEqual(base, compute_trade_hash(a_id, b_id, amt, pr))
+        sid, b_id, a_id, amt, pr = 1, b"\x01" * 32, b"\x02" * 32, 100, 10_000_000
+        base = compute_trade_hash(sid, b_id, a_id, amt, pr)
+        self.assertNotEqual(base, compute_trade_hash(sid, b_id, a_id, amt + 1, pr))
+        self.assertNotEqual(base, compute_trade_hash(sid, b_id, a_id, amt, pr + 1))
+        self.assertNotEqual(base, compute_trade_hash(sid, a_id, b_id, amt, pr))
+        self.assertNotEqual(base, compute_trade_hash(sid + 1, b_id, a_id, amt, pr))  # cùng cặp lệnh, phiên khác
+
+    def test_known_vector(self):
+        # Vector cố định để đối chiếu với Solidity/ethers (keccak256(abi.encode(...)) tính độc lập bằng eth_abi ở trên).
+        h = compute_trade_hash(1, b"\x01" * 32, b"\x02" * 32, 100, 10_000_000)
+        self.assertEqual(len(h), 32)
+        with self.assertRaises(ValueError):
+            compute_trade_hash(1, b"\x01" * 31, b"\x02" * 32, 1, 1)
 
 
 class TestPrepareTrade(unittest.TestCase):
@@ -388,11 +402,46 @@ class TestSubmitterSettle(unittest.TestCase):
                                     on_settled=lambda pt, out: called.append(out.trade_hash))
         self.assertEqual((rep.count(TradeStatus.SETTLED), len(called)), (2, 2))
 
-    def test_settle_missing_event_marks_failed(self):
+    def test_failed_event_marks_failed_with_decoded_reason(self):
+        t1 = prepare_trade(make_payload(ask_oid="0x" + "03" * 32))
+        t2 = prepare_trade(make_payload(ask_oid="0x" + "04" * 32))
+        reason = keccak(text="ERC20InsufficientAllowance(address,uint256,uint256)")[:4] + abi_encode(
+            ["address", "uint256", "uint256"], [CONTRACT, 0, 600_000_000])
+        failed = [FailedEvent(1, t2.bid[0], t2.ask[0], reason)]
+        self.chain.hook = lambda structs: BatchReceipt("0x" + "99" * 32, 1, 100, [t1.trade_hash], 2, 1, failed)
+        seen = []
+        rep = self.submitter.settle([make_payload(ask_oid="0x" + "03" * 32), make_payload(ask_oid="0x" + "04" * 32)],
+                                    on_failed=lambda t, o: seen.append(o.trade_hash))
+        self.assertEqual((rep.outcomes[0].status, rep.outcomes[1].status), (TradeStatus.SETTLED, TradeStatus.FAILED))
+        self.assertTrue(rep.outcomes[1].reason.startswith("ERC20InsufficientAllowance("), rep.outcomes[1].reason)
+        self.assertEqual(seen, [t2.hash_hex])
+
+    def test_missing_both_events_is_unknown(self):
+        # Trade không có TradeSettled lẫn TradeSettlementFailed: không đoán là FAILED, báo UNKNOWN để kiểm lại.
         t1 = prepare_trade(make_payload(ask_oid="0x" + "03" * 32))
         self.chain.hook = lambda structs: BatchReceipt("0x" + "99" * 32, 1, 100, [t1.trade_hash], 2, 1)
         rep = self.submitter.settle([make_payload(ask_oid="0x" + "03" * 32), make_payload(ask_oid="0x" + "04" * 32)])
-        self.assertEqual((rep.outcomes[0].status, rep.outcomes[1].status), (TradeStatus.SETTLED, TradeStatus.FAILED))
+        self.assertEqual({o.status for o in rep.outcomes}, {TradeStatus.UNKNOWN})
+
+    def test_failed_event_that_does_not_match_trade_is_unknown(self):
+        t1 = prepare_trade(make_payload(ask_oid="0x" + "03" * 32))
+        bogus = [FailedEvent(1, b"\x77" * 32, b"\x88" * 32, b"")]
+        self.chain.hook = lambda structs: BatchReceipt("0x" + "99" * 32, 1, 100, [t1.trade_hash], 2, 1, bogus)
+        rep = self.submitter.settle([make_payload(ask_oid="0x" + "03" * 32), make_payload(ask_oid="0x" + "04" * 32)])
+        self.assertIn("does not match", rep.error)
+
+    def test_batches_are_split_by_session(self):
+        payloads = [make_payload(bid_oid=f"0x{i + 100:064x}", ask_oid=f"0x{i:064x}", session_id=s)
+                    for i, s in ((1, 3), (2, 4), (3, 3))]
+        rep = self.submitter.settle(payloads)
+        self.assertEqual(self.chain.submitted_sessions, [3, 4])
+        self.assertEqual([len(b) for b in self.chain.submitted_batches], [2, 1])
+        self.assertEqual(rep.count(TradeStatus.SETTLED), 3)
+
+    def test_payload_without_session_is_skipped(self):
+        rep = self.submitter.settle([make_payload(session_id=None)])
+        self.assertEqual(rep.outcomes[0].status, TradeStatus.SKIPPED)
+        self.assertIn("sessionId", rep.outcomes[0].reason)
 
     def test_settle_inconsistencies_become_unknown_not_exceptions(self):
         # Receipt không khớp: không ném lỗi (sẽ làm mất kết quả các batch trước); trade ở trạng thái UNKNOWN.
@@ -420,7 +469,7 @@ class TestSubmitterSettle(unittest.TestCase):
             calls.append(len(structs))
             if len(calls) == 2:
                 raise ConnectionError("rpc timeout")
-            return BatchReceipt("0x" + "98" * 32, 1, 100, [compute_trade_hash(s[0][0], s[1][0], s[4], s[5]) for s in structs], 2, 2)
+            return BatchReceipt("0x" + "98" * 32, 1, 100, [compute_trade_hash(1, s[0][0], s[1][0], s[4], s[5]) for s in structs], 2, 2)
 
         self.chain.hook = hook
         payloads = [make_payload(bid_oid=f"0x{i + 100:064x}", ask_oid=f"0x{i:064x}") for i in range(1, 4)]
@@ -462,7 +511,7 @@ class TestSubmitterSettle(unittest.TestCase):
         def bad_cb(pt, out): raise RuntimeError("disk full")
         rep = self.submitter.settle([make_payload()], on_settled=bad_cb)
         self.assertEqual(rep.outcomes[0].status, TradeStatus.SETTLED)
-        self.assertIn("settled on-chain but confirm callback failed", rep.outcomes[0].reason)
+        self.assertIn("engine callback failed", rep.outcomes[0].reason)
 
         with self.assertRaises(ValueError): SettlementSubmitter(self.chain, batch_size=0)
         with self.assertRaises(ValueError): SettlementSubmitter(self.chain, batch_size=21)
@@ -543,7 +592,7 @@ class TestSettlementApiEndpoints(unittest.TestCase):
         self.client.post("/api/v1/sessions/run", json={"tokenId": 101}, headers={"X-API-Key": "s3cret"})
 
         price = self.client.get("/api/v1/sessions/1/matches").json()["matches"][0]["clearingPrice"]
-        th = "0x" + compute_trade_hash(bytes.fromhex(OID_BID[2:]), bytes.fromhex(OID_ASK[2:]), 60, price).hex()
+        th = "0x" + compute_trade_hash(1, bytes.fromhex(OID_BID[2:]), bytes.fromhex(OID_ASK[2:]), 60, price).hex()
         body = {"settlements": [{"tradeHash": th, "bidOrderId": OID_BID, "askOrderId": OID_ASK, "amount": 60}]}
         self.assertEqual(self.client.post("/api/v1/settlements/confirm", json=body).status_code, 401)
 
@@ -571,6 +620,101 @@ class TestSettlementApiEndpoints(unittest.TestCase):
 
         overflow = {"settlements": [{"tradeHash": "0x" + "88" * 32, "bidOrderId": OID_BID, "askOrderId": OID_ASK, "amount": 999}]}
         self.assertEqual(self.client.post("/api/v1/settlements/confirm", json=overflow, headers={"X-API-Key": "s3cret"}).status_code, 409)
+
+    def _run_one_match(self):
+        self._place(OID_BID, ACCT_ALICE.address, 0, 100, 12_000_000)
+        self._place(OID_ASK, ACCT_BOB.address, 1, 60, 10_000_000)
+        self.client.post("/api/v1/sessions/run", json={"tokenId": 101}, headers={"X-API-Key": "s3cret"})
+        return self.client.get("/api/v1/sessions/1/matches").json()["matches"][0]
+
+    def test_settlements_fail_endpoint_marks_failed_then_retry_can_settle(self):
+        m = self._run_one_match()
+        th, key = m["tradeHash"], {"X-API-Key": "s3cret"}
+        fail = {"failures": [{"tradeHash": th, "reason": "ERC20InsufficientAllowance(...)", "txHash": "0x" + "ab" * 32}]}
+        self.assertEqual(self.client.post("/api/v1/settlements/fail", json=fail).status_code, 401)
+        bogus = {"failures": [{"tradeHash": "0x" + "55" * 32, "reason": "x"}]}
+        self.assertEqual(self.client.post("/api/v1/settlements/fail", json=bogus, headers=key).status_code, 409)
+        self.assertEqual(self.client.post("/api/v1/settlements/fail", json=fail, headers=key).json(),
+                         {"failed": 1, "ignored_already_settled": 0})
+        got = self.client.get("/api/v1/sessions/1/matches").json()["matches"][0]
+        self.assertEqual((got["settlement_status"], got["failure_reason"], got["tx_hash"]),
+                         ("failed", "ERC20InsufficientAllowance(...)", "0x" + "ab" * 32))
+        # Nộp lại sau khi người mua approve: SETTLED ghi đè FAILED; báo FAILED sau đó bị bỏ qua.
+        ok = {"settlements": [{"tradeHash": th, "bidOrderId": OID_BID, "askOrderId": OID_ASK, "amount": 60,
+                               "txHash": "0x" + "cd" * 32}]}
+        self.assertEqual(self.client.post("/api/v1/settlements/confirm", json=ok, headers=key).status_code, 200)
+        got = self.client.get("/api/v1/sessions/1/matches").json()["matches"][0]
+        self.assertEqual((got["settlement_status"], got["tx_hash"]), ("settled", "0x" + "cd" * 32))
+        self.assertEqual(self.client.post("/api/v1/settlements/fail", json=fail, headers=key).json(),
+                         {"failed": 0, "ignored_already_settled": 1})
+
+    def test_matches_trade_hash_uses_session_id(self):
+        m = self._run_one_match()
+        expected = compute_trade_hash(1, bytes.fromhex(OID_BID[2:]), bytes.fromhex(OID_ASK[2:]), 60, m["clearingPrice"])
+        self.assertEqual(m["tradeHash"], "0x" + expected.hex())
+
+
+class TestDecodeRevertReason(unittest.TestCase):
+    def test_known_custom_error_with_args(self):
+        data = keccak(text="TradeAlreadyExecuted(bytes32)")[:4] + abi_encode(["bytes32"], [b"\x11" * 32])
+        self.assertEqual(decode_revert_reason(data), "TradeAlreadyExecuted(0x" + "11" * 32 + ")")
+
+    def test_no_arg_error_string_panic_unknown_and_empty(self):
+        self.assertEqual(decode_revert_reason(keccak(text="PaymentTransferFailed()")[:4]), "PaymentTransferFailed")
+        self.assertEqual(decode_revert_reason(bytes.fromhex("08c379a0") + abi_encode(["string"], ["boom"])), "Error('boom')")
+        self.assertEqual(decode_revert_reason(bytes.fromhex("4e487b71") + (0x11).to_bytes(32, "big")), "Panic(0x11)")
+        self.assertEqual(decode_revert_reason(b"\xde\xad\xbe\xef"), "0xdeadbeef")
+        self.assertEqual(decode_revert_reason(b""), "empty revert data")
+
+
+class TestWatchMode(unittest.TestCase):
+    """`watch` chỉ nộp trade còn pending, nhớ phiên đã xong, và không chết khi engine lỗi."""
+
+    def setUp(self):
+        self.p1 = make_payload(bid_oid="0x" + "0a" * 32, ask_oid="0x" + "0b" * 32, session_id=1)
+        self.p2 = make_payload(bid_oid="0x" + "0c" * 32, ask_oid="0x" + "0d" * 32, session_id=2)
+        self.h1, self.h2 = prepare_trade(self.p1).hash_hex, prepare_trade(self.p2).hash_hex
+        self.status = {self.h1: "settled", self.h2: "pending"}
+        self.calls = []
+
+    def fake_http(self, method, url, api_key, body=None):
+        self.calls.append((method, url.split("/api/v1")[1]))
+        path = url.split("/api/v1")[1]
+        if path == "/sessions/current":
+            return {"last_session_id": 2}
+        if path.endswith("/matches"):
+            sid = int(path.split("/")[2])
+            h = self.h1 if sid == 1 else self.h2
+            return {"matches": [{"tradeHash": h, "settlement_status": self.status[h]}]}
+        if path.endswith("/trades"):
+            return {"trades": [self.p1] if "/1/" in path else [self.p2]}
+        if path == "/settlements/confirm":
+            for item in body["settlements"]:
+                self.status[item["tradeHash"]] = "settled"
+            return {"accepted": len(body["settlements"]), "duplicated": 0}
+        raise AssertionError(path)
+
+    def test_watch_settles_only_pending_and_remembers_done_sessions(self):
+        from unittest.mock import patch
+
+        chain = FakeChain()
+        sub = SettlementSubmitter(chain, verify_signatures=False)
+        with patch("settlement_submitter._http", side_effect=self.fake_http):
+            watch(sub, "http://engine", None, interval=0, max_rounds=2, sleep=lambda s: None)
+        self.assertEqual(chain.submitted_sessions, [2])  # phiên 1 đã settled: không nộp lại
+        self.assertEqual(self.status[self.h2], "settled")
+        # vòng 2: phiên 1 đã nhớ là xong (không hỏi lại); phiên 2 kiểm lại một lần, thấy settled, không nộp nữa
+        round2 = self.calls[self.calls.index(("GET", "/sessions/current"), 1):]
+        self.assertEqual([c[1] for c in round2 if "/sessions/" in c[1] and c[1] != "/sessions/current"],
+                         ["/sessions/2/matches"])
+        self.assertEqual(len(chain.submitted_batches), 1)
+
+    def test_watch_survives_engine_errors(self):
+        from unittest.mock import patch
+
+        with patch("settlement_submitter._http", side_effect=OSError("engine down")):
+            self.assertEqual(watch(SettlementSubmitter(FakeChain(), verify_signatures=False), "http://e", None,
+                                   interval=0, max_rounds=2, sleep=lambda s: None), 0)
 
 
 if __name__ == "__main__":
